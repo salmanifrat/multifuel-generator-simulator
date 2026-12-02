@@ -19,7 +19,12 @@ from plotly.subplots import make_subplots
 import streamlit as st
 
 from src.optimizer import MODE_DIESEL, MODE_DUAL_LPG, MODE_DUAL_NG
-from src.simulator.engine import BaselineController, OptimizerController, SimulationEngine
+from src.simulator.engine import (
+    BaselineController,
+    DieselBaselineController,
+    OptimizerController,
+    SimulationEngine,
+)
 from src.simulator.metrics import compare_runs
 from src.simulator.scenario_manager import (
     ScheduledEvent,
@@ -231,10 +236,15 @@ def render_simulator_tab(base_specs: dict[str, Any]) -> None:
     with c3:
         dt_minutes = st.selectbox("Step Size", [60, 30, 15], format_func=lambda m: f"{m} min")
     with c4:
+        controller_labels = {
+            "optimizer": "Smart Optimizer (Scenario C)",
+            "baseline": "Dual-Fuel NG (Scenario B)",
+            "diesel_only": "100% Diesel Only (Scenario A)",
+        }
         controller_mode = st.selectbox(
             "Controller",
-            ["optimizer", "baseline"],
-            format_func=lambda m: "Smart Optimizer" if m == "optimizer" else "Baseline (No LPG)",
+            ["optimizer", "baseline", "diesel_only"],
+            format_func=lambda m: controller_labels[m],
         )
 
     st.caption(scen_map[selected_scen_key].description)
@@ -374,17 +384,21 @@ def render_simulator_tab(base_specs: dict[str, Any]) -> None:
             engine.run()
             st.session_state.sim_engine = engine
     with act2:
-        if st.button("⚖️ Compare Optimizer vs. Baseline", use_container_width=True):
-            cfg_opt = _build_current_config("optimizer")
-            cfg_base = _build_current_config("baseline")
-            eng_opt = SimulationEngine(config=cfg_opt, specs=base_specs, controller=OptimizerController())
-            eng_base = SimulationEngine(config=cfg_base, specs=base_specs, controller=BaselineController())
-            eng_opt.run()
-            eng_base.run()
-            st.session_state.sim_engine = eng_opt
-            st.session_state.sim_saved_runs[f"{selected_scen_key}_optimizer"] = eng_opt.get_metrics()
-            st.session_state.sim_saved_runs[f"{selected_scen_key}_baseline"] = eng_base.get_metrics()
-            engine = eng_opt
+        if st.button("⚖️ Compare All 3 Modes (A vs. B vs. C)", use_container_width=True):
+            cfg_a = _build_current_config("diesel_only")
+            cfg_b = _build_current_config("baseline")
+            cfg_c = _build_current_config("optimizer")
+            eng_a = SimulationEngine(config=cfg_a, specs=base_specs, controller=DieselBaselineController())
+            eng_b = SimulationEngine(config=cfg_b, specs=base_specs, controller=BaselineController())
+            eng_c = SimulationEngine(config=cfg_c, specs=base_specs, controller=OptimizerController())
+            eng_a.run()
+            eng_b.run()
+            eng_c.run()
+            st.session_state.sim_engine = eng_c
+            st.session_state.sim_saved_runs[f"{selected_scen_key}_A_diesel_only"] = eng_a.get_metrics()
+            st.session_state.sim_saved_runs[f"{selected_scen_key}_B_dual_ng"] = eng_b.get_metrics()
+            st.session_state.sim_saved_runs[f"{selected_scen_key}_C_optimizer"] = eng_c.get_metrics()
+            engine = eng_c
     with act3:
         if st.button("↺ Reset", use_container_width=True):
             engine.reset()

@@ -20,6 +20,7 @@ from src.optimizer import (
 )
 from src.simulator import (
     BaselineController,
+    DieselBaselineController,
     OptimizerController,
     SimulationConfig,
     SimulationEngine,
@@ -264,3 +265,23 @@ def test_all_eight_predefined_scenarios_run_cleanly(base_specs: dict) -> None:
         cfg = scen.apply_to_config(SimulationConfig(duration_hours=24, dt_minutes=60, seed=42))
         df = SimulationEngine(config=cfg, specs=base_specs).run()
         assert len(df) == 24
+
+
+def test_diesel_only_scenario_a_controller(base_specs: dict) -> None:
+    cfg_a = SimulationConfig(duration_hours=24, dt_minutes=60, seed=42, controller_mode="diesel_only")
+    cfg_b = SimulationConfig(duration_hours=24, dt_minutes=60, seed=42, controller_mode="baseline")
+    cfg_c = SimulationConfig(duration_hours=24, dt_minutes=60, seed=42, controller_mode="optimizer")
+
+    eng_a = SimulationEngine(config=cfg_a, specs=base_specs, controller=DieselBaselineController())
+    eng_b = SimulationEngine(config=cfg_b, specs=base_specs, controller=BaselineController())
+    eng_c = SimulationEngine(config=cfg_c, specs=base_specs, controller=OptimizerController())
+
+    df_a = eng_a.run()
+    eng_b.run()
+    eng_c.run()
+
+    assert (df_a["mode"] == MODE_DIESEL).all()
+    assert (df_a["ng_m3"] == 0.0).all()
+    assert (df_a["lpg_kg"] == 0.0).all()
+    assert eng_a.get_metrics()["total_operating_cost_bdt"] >= eng_b.get_metrics()["total_operating_cost_bdt"]
+    assert eng_b.get_metrics()["total_operating_cost_bdt"] >= eng_c.get_metrics()["total_operating_cost_bdt"]

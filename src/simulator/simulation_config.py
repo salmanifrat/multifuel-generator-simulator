@@ -107,8 +107,8 @@ class SimulationConfig:
             raise ValueError("duration_hours must be > 0.")
         if self.dt_minutes <= 0 or self.dt_minutes > 60:
             raise ValueError("dt_minutes must be between 1 and 60.")
-        if self.controller_mode not in ("baseline", "optimizer"):
-            raise ValueError("controller_mode must be 'baseline' or 'optimizer'.")
+        if self.controller_mode not in ("baseline", "optimizer", "diesel_only"):
+            raise ValueError("controller_mode must be 'baseline', 'optimizer', or 'diesel_only'.")
         if self.demand_multiplier < 0:
             raise ValueError("demand_multiplier must be >= 0.")
         if self.demand_noise_amplitude < 0 or self.demand_noise_amplitude > 0.5:

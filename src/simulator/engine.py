@@ -49,6 +49,16 @@ class Controller(Protocol):
     ) -> ControlDecision: ...
 
 
+class DieselBaselineController:
+    """
+    Scenario A operating mode: 100% Diesel only, regardless of NG or LPG availability.
+    """
+
+    def decide(self, state: SystemState, generator: GeneratorModel) -> ControlDecision:
+        target = min(state.demand_kw, generator.rated_power_kw)
+        return ControlDecision(mode=MODE_DIESEL, target_output_kw=target)
+
+
 class BaselineController:
     """
     Baseline operating mode without cost optimization.
@@ -116,6 +126,8 @@ class SimulationEngine:
 
         if controller is not None:
             self.controller: Controller = controller
+        elif self.config.controller_mode == "diesel_only":
+            self.controller = DieselBaselineController()
         elif self.config.controller_mode == "baseline":
             self.controller = BaselineController()
         else:

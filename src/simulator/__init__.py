@@ -12,6 +12,7 @@ from src.simulator.engine import (
     BaselineController,
     Controller,
     ControlDecision,
+    DieselBaselineController,
     OptimizerController,
     SimulationEngine,
 )
@@ -43,6 +44,7 @@ __all__ = [
     "ControlDecision",
     "Controller",
     "DemandModel",
+    "DieselBaselineController",
     "FactoryGasSupplyModel",
     "FuelAvailabilityModel",
     "GasSupplyNode",

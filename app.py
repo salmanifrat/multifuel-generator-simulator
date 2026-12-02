@@ -57,7 +57,8 @@ def render_sidebar(base_specs: dict) -> dict:
     lhv = base_specs["calorific_value_kwh"]
     default_sub_pct = int(round(float(base_specs["dual_fuel_substitution"]["max_gas_ratio"]) * 100))
 
-    st.sidebar.header("Simulation Controls")
+    st.sidebar.header("Static Optimizer Controls")
+    st.sidebar.caption("Applies to the Static Techno-Economic Optimizer tab.")
 
     st.sidebar.subheader("Fuel Prices (BDT)")
     diesel_price = st.sidebar.slider(
@@ -413,6 +414,7 @@ def main() -> None:
         page_title="Multi-Fuel Generator Optimizer",
         page_icon="⚡",
         layout="wide",
+        initial_sidebar_state="collapsed",
     )
 
     base_specs, base_load_df = get_base_inputs()

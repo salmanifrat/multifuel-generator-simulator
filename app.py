@@ -417,59 +417,15 @@ def main() -> None:
         initial_sidebar_state="collapsed",
     )
 
-    base_specs, base_load_df = get_base_inputs()
-    params = render_sidebar(base_specs)
+    base_specs, _ = get_base_inputs()
 
-    results = run_custom_optimization(
-        base_specs=base_specs,
-        base_load_df=base_load_df,
-        **params,
-    )
-    specs = results["specs"]
-    summary_df = results["summary_df"]
-    summary_by_name = summary_df.set_index("scenario")
-    hourly_c_df = results["hourly_results"][SCENARIO_C]
-
-    # Build sensitivity dataset using the exact active load profile (with outage window).
-    active_load_df = hourly_c_df[["hour", "load_kw", "gas_available"]].copy()
-    sensitivity_df = compute_diesel_price_sensitivity(specs, active_load_df)
-
-    st.title("Multi-Fuel Generator Techno-Economic & Fuel-Mix Optimizer")
+    st.title("RMG Factory Gas-to-Electricity Simulator (Digital Twin)")
     st.caption(
-        f"Generator: **{specs['generator']}** | Bangladesh Textile/Garments Factory "
-        "Captive Power Simulation (Diesel, Natural Gas & LPG)"
+        f"Plant Reference: **{base_specs['generator']}** | Standalone Virtual Factory "
+        "Generating Demand & Fuel-Supply Streams (Optimizer Disconnected)"
     )
 
-    tab_optimizer, tab_simulator = st.tabs(
-        ["Static Techno-Economic Optimizer", "Dynamic Simulator (Digital Twin)"]
-    )
-
-    with tab_optimizer:
-        render_kpi_cards(summary_by_name)
-        st.divider()
-
-        st.subheader("24-Hour Factory Load Profile & Optimal Fuel Dispatch (Scenario C)")
-        st.plotly_chart(
-            create_dispatch_chart(hourly_c_df, params["gas_outage_window"]),
-            width="stretch",
-        )
-
-        col_left, col_right = st.columns(2)
-        with col_left:
-            st.subheader("Scenario Comparison: Annual Fuel Cost vs. LCOE")
-            st.plotly_chart(create_scenario_comparison_chart(summary_df), width="stretch")
-        with col_right:
-            st.subheader("Diesel Price Sensitivity (-20% to +30% vs. Current)")
-            st.plotly_chart(
-                create_sensitivity_chart(sensitivity_df, params["diesel_price_bdt"]),
-                width="stretch",
-            )
-
-        st.divider()
-        render_data_and_export(summary_df, hourly_c_df)
-
-    with tab_simulator:
-        render_simulator_tab(base_specs)
+    render_simulator_tab(base_specs)
 
 
 if __name__ == "__main__":

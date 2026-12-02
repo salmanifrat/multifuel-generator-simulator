@@ -1,10 +1,11 @@
 """
-Pure RMG Factory Simulator (Digital Twin) UI — Disconnected from Optimizer.
+Minimalistic, user-friendly Streamlit UI for the Dynamic Simulator (Digital Twin).
 
-Simulates factory-floor electricity demand, natural gas flow (with hysteresis
-limits), Diesel/LPG availability, and 400 kW generator capacity limits without
-running any fuel-cost optimization. Produces a clean time-series stream ready
-for an external optimizer or a 15/30/60-minute demand forecaster.
+Designed to avoid visual clutter and text/legend overlaps:
+- Clean primary control bar (Scenario, Duration, Time Step, Controller, Run/Reset)
+- Advanced & live manual controls tucked cleanly into an expander
+- Full-width Plotly charts with Streamlit headings (preventing modebar/title overlap)
+- Sub-tabs for Power & Demand, Fuel & Cost, and Dispatch Log & Comparison
 """
 
 from __future__ import annotations
@@ -17,7 +18,14 @@ import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 import streamlit as st
 
-from src.simulator.engine import DieselBaselineController, SimulationEngine
+from src.optimizer import MODE_DIESEL, MODE_DUAL_LPG, MODE_DUAL_NG
+from src.simulator.engine import (
+    BaselineController,
+    DieselBaselineController,
+    OptimizerController,
+    SimulationEngine,
+)
+from src.simulator.metrics import compare_runs
 from src.simulator.scenario_manager import (
     ScheduledEvent,
     get_predefined_scenario,
@@ -26,33 +34,43 @@ from src.simulator.scenario_manager import (
 from src.simulator.simulation_config import SimulationConfig
 from src.simulator.state import SimulationStatus
 
+MODE_COLORS = {
+    MODE_DUAL_NG: "#10B981",
+    MODE_DUAL_LPG: "#F59E0B",
+    MODE_DIESEL: "#EF4444",
+}
+
 PLOTLY_CONFIG = {"displayModeBar": False}
 
 
 def _init_session_state(base_specs: dict[str, Any]) -> None:
     if "sim_engine" not in st.session_state:
-        cfg = get_predefined_scenario("normal").apply_to_config(
-            SimulationConfig(controller_mode="diesel_only")
-        )
-        st.session_state.sim_engine = SimulationEngine(
-            config=cfg,
-            specs=base_specs,
-            controller=DieselBaselineController(),
-        )
+        cfg = get_predefined_scenario("normal").apply_to_config(SimulationConfig())
+        st.session_state.sim_engine = SimulationEngine(config=cfg, specs=base_specs)
+    if "sim_saved_runs" not in st.session_state:
+        st.session_state.sim_saved_runs = {}
     if "sim_custom_events" not in st.session_state:
         st.session_state.sim_custom_events = []
 
 
-def _create_factory_demand_chart(df: pd.DataFrame, rated_kw: float) -> go.Figure:
+def _create_power_chart(df: pd.DataFrame, rated_kw: float) -> go.Figure:
     fig = go.Figure()
     fig.add_trace(
         go.Scatter(
             x=df["sim_time_hours"],
             y=df["demand_kw"],
-            name="Factory Demand (kW)",
+            name="Requested Demand (kW)",
             line=dict(color="#3B82F6", width=2.5),
+        )
+    )
+    fig.add_trace(
+        go.Scatter(
+            x=df["sim_time_hours"],
+            y=df["generated_kw"],
+            name="Actual Generated (kW)",
+            line=dict(color="#10B981", width=2.5),
             fill="tozeroy",
-            fillcolor="rgba(59, 130, 246, 0.12)",
+            fillcolor="rgba(16, 185, 129, 0.12)",
         )
     )
     if (df["unserved_kw"] > 0).any():
@@ -60,7 +78,7 @@ def _create_factory_demand_chart(df: pd.DataFrame, rated_kw: float) -> go.Figure
             go.Bar(
                 x=df["sim_time_hours"],
                 y=df["unserved_kw"],
-                name="Over-Capacity Demand (>400 kW)",
+                name="Unserved Demand (kW)",
                 marker_color="rgba(239, 68, 68, 0.75)",
             )
         )
@@ -68,12 +86,12 @@ def _create_factory_demand_chart(df: pd.DataFrame, rated_kw: float) -> go.Figure
         y=rated_kw,
         line_dash="dot",
         line_color="#94A3B8",
-        annotation_text=f"Generator Rated Limit: {rated_kw:.0f} kW",
+        annotation_text=f"Rated Max: {rated_kw:.0f} kW",
         annotation_position="top left",
     )
     fig.update_layout(
         xaxis_title="Simulation Time (hours)",
-        yaxis_title="Electricity Demand (kW)",
+        yaxis_title="Power (kW)",
         legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="left", x=0),
         height=370,
         margin=dict(t=40, b=45, l=55, r=30),
@@ -81,7 +99,7 @@ def _create_factory_demand_chart(df: pd.DataFrame, rated_kw: float) -> go.Figure
     return fig
 
 
-def _create_gas_flow_chart(df: pd.DataFrame, cutoff_m3_hr: float, resume_m3_hr: float) -> go.Figure:
+def _create_fuel_supply_chart(df: pd.DataFrame, cutoff_m3_hr: float, resume_m3_hr: float) -> go.Figure:
     has_inventory = df["diesel_inventory_l"].notna().any() or df["lpg_inventory_kg"].notna().any()
     fig = make_subplots(specs=[[{"secondary_y": has_inventory}]])
 
@@ -89,10 +107,10 @@ def _create_gas_flow_chart(df: pd.DataFrame, cutoff_m3_hr: float, resume_m3_hr: 
         go.Scatter(
             x=df["sim_time_hours"],
             y=df["gas_flow_m3_hr"],
-            name="Factory Gas Flow (m³/hr)",
+            name="Gas Flow (m³/hr)",
             line=dict(color="#10B981", width=2.5),
             fill="tozeroy",
-            fillcolor="rgba(16, 185, 129, 0.12)",
+            fillcolor="rgba(16, 185, 129, 0.10)",
         ),
         secondary_y=False,
     )
@@ -100,17 +118,16 @@ def _create_gas_flow_chart(df: pd.DataFrame, cutoff_m3_hr: float, resume_m3_hr: 
         y=cutoff_m3_hr,
         line_dash="dot",
         line_color="#EF4444",
-        annotation_text=f"Low Cutoff: {cutoff_m3_hr:.1f} m³/hr",
+        annotation_text=f"Stop NG < {cutoff_m3_hr:.1f} m³/hr",
         annotation_position="bottom left",
     )
     fig.add_hline(
         y=resume_m3_hr,
         line_dash="dash",
         line_color="#F59E0B",
-        annotation_text=f"Resume Threshold: {resume_m3_hr:.1f} m³/hr",
+        annotation_text=f"Resume NG >= {resume_m3_hr:.1f} m³/hr",
         annotation_position="top left",
     )
-
     if df["diesel_inventory_l"].notna().any():
         fig.add_trace(
             go.Scatter(
@@ -135,7 +152,7 @@ def _create_gas_flow_chart(df: pd.DataFrame, cutoff_m3_hr: float, resume_m3_hr: 
     fig.update_layout(
         xaxis_title="Simulation Time (hours)",
         legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="left", x=0),
-        height=350,
+        height=330,
         margin=dict(t=40, b=45, l=55, r=55 if has_inventory else 30),
     )
     fig.update_yaxes(title_text="Gas Flow (m³/hr)", rangemode="tozero", secondary_y=False)
@@ -144,49 +161,126 @@ def _create_gas_flow_chart(df: pd.DataFrame, cutoff_m3_hr: float, resume_m3_hr: 
     return fig
 
 
+def _create_consumption_cost_chart(df: pd.DataFrame) -> go.Figure:
+    fig = make_subplots(specs=[[{"secondary_y": True}]])
+    fig.add_trace(
+        go.Bar(x=df["sim_time_hours"], y=df["diesel_l"], name="Diesel (L)", marker_color="#EF4444"),
+        secondary_y=False,
+    )
+    fig.add_trace(
+        go.Bar(x=df["sim_time_hours"], y=df["ng_m3"], name="Natural Gas (m³)", marker_color="#10B981"),
+        secondary_y=False,
+    )
+    fig.add_trace(
+        go.Bar(x=df["sim_time_hours"], y=df["lpg_kg"], name="LPG (kg)", marker_color="#F59E0B"),
+        secondary_y=False,
+    )
+    fig.add_trace(
+        go.Scatter(
+            x=df["sim_time_hours"],
+            y=df["total_cost_bdt"],
+            name="Step Cost (BDT)",
+            line=dict(color="#6366F1", width=2.5),
+        ),
+        secondary_y=True,
+    )
+    fig.update_layout(
+        barmode="group",
+        xaxis_title="Simulation Time (hours)",
+        legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="left", x=0),
+        height=350,
+        margin=dict(t=40, b=45, l=55, r=55),
+    )
+    fig.update_yaxes(title_text="Fuel Used (L / m³ / kg)", secondary_y=False)
+    fig.update_yaxes(title_text="Operating Cost (BDT)", secondary_y=True)
+    return fig
+
+
+def _create_utilization_chart(df: pd.DataFrame) -> go.Figure:
+    fig = go.Figure()
+    for mode_name, color in MODE_COLORS.items():
+        mask = df["mode"] == mode_name
+        if mask.any():
+            sub = df[mask]
+            fig.add_trace(
+                go.Bar(
+                    x=sub["sim_time_hours"],
+                    y=sub["utilization_pct"],
+                    name=mode_name,
+                    marker_color=color,
+                    hovertemplate=(
+                        f"<b>{mode_name}</b><br>"
+                        "Time: %{x:.2f} hr<br>"
+                        "Utilization: %{y:.1f}%<extra></extra>"
+                    ),
+                )
+            )
+    fig.update_layout(
+        barmode="stack",
+        xaxis_title="Simulation Time (hours)",
+        yaxis_title="Utilization (%)",
+        yaxis=dict(range=[0, 105]),
+        legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="left", x=0),
+        height=330,
+        margin=dict(t=40, b=45, l=55, r=30),
+    )
+    return fig
+
+
 def render_simulator_tab(base_specs: dict[str, Any]) -> None:
-    """Render the standalone Pure RMG Factory Simulator (no optimizer attached)."""
+    """Render a clean, minimalistic Dynamic Simulator tab."""
     _init_session_state(base_specs)
     engine: SimulationEngine = st.session_state.sim_engine
 
     scenarios = list_predefined_scenarios()
     scen_map = {s.key: s for s in scenarios}
 
-    # --- 1. Factory Scenario & Time Settings ---
-    st.markdown("#### Factory Simulation Setup")
-    c1, c2, c3 = st.columns([2.4, 1, 1])
+    # --- 1. Minimalistic Primary Control Bar ---
+    st.markdown("#### Step 1: Choose Scenario & Gas Auto-Switch Limits")
+    c1, c2, c3, c4 = st.columns([2.2, 1, 1, 1.4])
     with c1:
         selected_scen_key = st.selectbox(
             "Scenario",
             options=list(scen_map.keys()),
             format_func=lambda k: scen_map[k].title.split(" (")[0],
-            help="Choose a factory demand and gas-supply scenario.",
+            help="Choose a predefined operating or disruption scenario.",
         )
     with c2:
         duration_hours = st.selectbox("Duration", [24, 48, 72, 168], format_func=lambda h: f"{h} hrs")
     with c3:
         dt_minutes = st.selectbox("Time Interval", [60, 30, 15], format_func=lambda m: f"{m} min")
+    with c4:
+        controller_labels = {
+            "optimizer": "Smart Optimizer (C)",
+            "baseline": "NG + Diesel Only (B)",
+            "diesel_only": "100% Diesel Only (A)",
+        }
+        controller_mode = st.selectbox(
+            "Operating Mode",
+            ["optimizer", "baseline", "diesel_only"],
+            format_func=lambda m: controller_labels[m],
+        )
 
     st.caption(scen_map[selected_scen_key].description)
 
-    h1, h2, h3 = st.columns([1.4, 1, 1])
+    h1, h2, h3 = st.columns([1.2, 1, 1])
     with h1:
         hysteresis_on = st.checkbox(
-            "Enable Gas Flow Switch Limits",
+            "Enable Gas Flow Auto-Switch Gap",
             value=True,
-            help="Marks gas unusable below the low limit and usable again only above the resume limit.",
+            help="Prevents rapid switching: stops NG below the low limit and only resumes NG above the high limit.",
         )
     with h2:
         gas_cutoff = float(
-            st.number_input("Low Cutoff (m³/hr)", min_value=0.0, max_value=80.0, value=5.0, step=0.5)
+            st.number_input("Stop NG below (m³/hr)", min_value=0.0, max_value=80.0, value=5.0, step=0.5)
         )
     with h3:
         gas_resume = float(
-            st.number_input("Resume Limit (m³/hr)", min_value=gas_cutoff, max_value=80.0, value=max(7.0, gas_cutoff), step=0.5)
+            st.number_input("Resume NG above (m³/hr)", min_value=gas_cutoff, max_value=80.0, value=max(7.0, gas_cutoff), step=0.5)
         )
 
-    # --- 2. Optional Advanced Parameters ---
-    with st.expander("Advanced Factory Settings, Custom Events & Manual Overrides", expanded=False):
+    # --- 2. Optional Advanced Parameters & Live Interventions (Collapsed by Default) ---
+    with st.expander("Advanced Parameters, Fuel Tanks & Live Manual Overrides", expanded=False):
         a1, a2, a3, a4 = st.columns(4)
         with a1:
             seed = int(st.number_input("Random Seed", min_value=0, max_value=999999, value=42, step=1))
@@ -289,93 +383,109 @@ def render_simulator_tab(base_specs: dict[str, Any]) -> None:
                 engine.demand_model.clear_manual_override()
                 engine.fuel_model.restore_gas()
 
+    # Helper to build config from current UI selections
+    def _build_current_config(ctrl_mode: str | None = None) -> SimulationConfig:
+        scen_def = get_predefined_scenario(selected_scen_key)
+        base_cfg = SimulationConfig(
+            duration_hours=float(duration_hours),
+            dt_minutes=int(dt_minutes),
+            seed=seed,
+            controller_mode=ctrl_mode or controller_mode,
+            demand_multiplier=demand_mult,
+            demand_noise_amplitude=noise_amp,
+            gas_base_ratio=gas_base,
+            gas_hysteresis_enabled=hysteresis_on,
+            gas_cutoff_m3_hr=gas_cutoff,
+            gas_resume_m3_hr=gas_resume,
+            diesel_available=diesel_avail,
+            lpg_available=lpg_avail,
+            diesel_initial_inventory_l=diesel_tank_l,
+            lpg_initial_inventory_kg=lpg_tank_kg,
+        )
+        cfg = scen_def.apply_to_config(base_cfg)
+        if selected_scen_key == "normal":
+            cfg.demand_multiplier = demand_mult
+        cfg.scheduled_events.extend(st.session_state.sim_custom_events)
+        return cfg
+
     # --- Primary Action Buttons ---
-    act1, act2 = st.columns([2, 1])
+    act1, act2, act3 = st.columns([1.4, 1.6, 1])
     with act1:
-        if st.button("▶ Run Factory Simulation", type="primary", use_container_width=True):
-            scen_def = get_predefined_scenario(selected_scen_key)
-            base_cfg = SimulationConfig(
-                duration_hours=float(duration_hours),
-                dt_minutes=int(dt_minutes),
-                seed=seed,
-                controller_mode="diesel_only",
-                demand_multiplier=demand_mult,
-                demand_noise_amplitude=noise_amp,
-                gas_base_ratio=gas_base,
-                gas_hysteresis_enabled=hysteresis_on,
-                gas_cutoff_m3_hr=gas_cutoff,
-                gas_resume_m3_hr=gas_resume,
-                diesel_available=diesel_avail,
-                lpg_available=lpg_avail,
-                diesel_initial_inventory_l=diesel_tank_l,
-                lpg_initial_inventory_kg=lpg_tank_kg,
-            )
-            cfg = scen_def.apply_to_config(base_cfg)
-            if selected_scen_key == "normal":
-                cfg.demand_multiplier = demand_mult
-            cfg.scheduled_events.extend(st.session_state.sim_custom_events)
-            engine = SimulationEngine(
-                config=cfg,
-                specs=base_specs,
-                controller=DieselBaselineController(),
-            )
+        if st.button("▶ Run Simulation", type="primary", use_container_width=True):
+            cfg = _build_current_config()
+            engine = SimulationEngine(config=cfg, specs=base_specs)
             engine.run()
             st.session_state.sim_engine = engine
     with act2:
+        if st.button("⚖️ Compare All 3 Modes (A vs. B vs. C)", use_container_width=True):
+            cfg_a = _build_current_config("diesel_only")
+            cfg_b = _build_current_config("baseline")
+            cfg_c = _build_current_config("optimizer")
+            eng_a = SimulationEngine(config=cfg_a, specs=base_specs, controller=DieselBaselineController())
+            eng_b = SimulationEngine(config=cfg_b, specs=base_specs, controller=BaselineController())
+            eng_c = SimulationEngine(config=cfg_c, specs=base_specs, controller=OptimizerController())
+            eng_a.run()
+            eng_b.run()
+            eng_c.run()
+            st.session_state.sim_engine = eng_c
+            st.session_state.sim_saved_runs[f"{selected_scen_key}_A_diesel_only"] = eng_a.get_metrics()
+            st.session_state.sim_saved_runs[f"{selected_scen_key}_B_dual_ng"] = eng_b.get_metrics()
+            st.session_state.sim_saved_runs[f"{selected_scen_key}_C_optimizer"] = eng_c.get_metrics()
+            engine = eng_c
+    with act3:
         if st.button("↺ Reset", use_container_width=True):
             engine.reset()
 
     st.caption(
-        f"Mode: **Standalone Factory Simulator (Optimizer Disconnected)** · "
         f"Status: **{engine.status.upper()}** · "
         f"Step **{engine.state.step_index}/{engine.config.total_steps}** · "
-        f"Scenario: **{engine.config.scenario_name}**"
+        f"Scenario: **{engine.config.scenario_name}** · "
+        f"Controller: **{engine.config.controller_mode}**"
     )
 
     df = engine.to_dataframe()
     if df.empty:
-        st.info("Click **▶ Run Factory Simulation** above to generate factory demand and gas-flow data.")
+        st.info("Click **▶ Run Simulation** above to run the selected scenario and view results.")
         return
 
     metrics = engine.get_metrics()
-    gas_usable_pct = float(df["gas_switch_active"].mean() * 100.0)
 
-    # --- 3. Clean 4-Card Factory KPIs ---
+    # --- 3. Clean 4-Card KPI Summary ---
     k1, k2, k3, k4 = st.columns(4)
-    k1.metric("Total Demand", f"{metrics['required_electricity_kwh']:,.0f} kWh")
+    k1.metric("Generated Energy", f"{metrics['generated_electricity_kwh']:,.0f} kWh")
     k2.metric(
-        "Peak Demand",
-        f"{metrics['peak_demand_kw']:,.1f} kW",
-        delta=f"Avg {metrics['average_demand_kw']:,.1f} kW",
-        delta_color="off",
-    )
-    k3.metric(
-        "Over-Capacity (>400 kW)",
+        "Unserved Demand",
         f"{metrics['unserved_electricity_kwh']:,.0f} kWh",
-        delta=f"{metrics['demand_satisfaction_pct']:.1f}% within limit",
+        delta=f"{metrics['demand_satisfaction_pct']:.1f}% served",
         delta_color="normal" if metrics["unserved_electricity_kwh"] == 0 else "inverse",
     )
-    k4.metric("Gas Usable Time", f"{gas_usable_pct:.1f}%")
+    k3.metric(
+        "Operating Cost (BDT)",
+        f"{metrics['total_operating_cost_bdt']:,.0f}",
+        delta=f"{metrics['cost_per_kwh_bdt']:.2f} BDT/kWh",
+        delta_color="off",
+    )
+    k4.metric("Total CO₂", f"{metrics['total_co2_kg']:,.0f} kg")
 
     st.divider()
 
-    # --- 4. Factory Output Charts & Data Stream ---
+    # --- 4. Uncluttered Full-Width Visuals in Sub-Tabs ---
     vtab1, vtab2, vtab3 = st.tabs(
-        ["Factory Electricity Demand", "Natural Gas Flow & Limits", "Factory Data Stream (CSV/JSON)"]
+        ["Power & Unserved Demand", "Fuel Supply & Cost", "Generator & Run Comparison"]
     )
 
     with vtab1:
-        st.markdown("**Factory Electricity Demand vs. 400 kW Generator Capacity**")
+        st.markdown("**Electricity Demand vs. Actual Generation vs. Unserved Demand**")
         st.plotly_chart(
-            _create_factory_demand_chart(df, engine.generator.rated_power_kw),
+            _create_power_chart(df, engine.generator.rated_power_kw),
             use_container_width=True,
             config=PLOTLY_CONFIG,
         )
 
     with vtab2:
-        st.markdown("**Factory Natural Gas Flow (with Low Cutoff & Resume Thresholds)**")
+        st.markdown("**Natural Gas Flow (with Auto-Switch Limits) & Tank Inventory**")
         st.plotly_chart(
-            _create_gas_flow_chart(
+            _create_fuel_supply_chart(
                 df,
                 engine.config.gas_cutoff_m3_hr,
                 engine.config.gas_resume_m3_hr,
@@ -383,46 +493,43 @@ def render_simulator_tab(base_specs: dict[str, Any]) -> None:
             use_container_width=True,
             config=PLOTLY_CONFIG,
         )
-
-    with vtab3:
-        factory_stream_cols = [
-            "step_index",
-            "sim_time_hours",
-            "day",
-            "hour_of_day",
-            "demand_kw",
-            "unserved_kw",
-            "gas_flow_m3_hr",
-            "gas_switch_active",
-            "diesel_available",
-            "lpg_available",
-            "active_events",
-            "warnings",
-        ]
-        stream_df = df[factory_stream_cols].rename(
-            columns={
-                "unserved_kw": "over_capacity_kw",
-                "gas_switch_active": "gas_usable",
-            }
+        st.markdown("**Fuel Consumption & Operating Cost per Step**")
+        st.plotly_chart(
+            _create_consumption_cost_chart(df),
+            use_container_width=True,
+            config=PLOTLY_CONFIG,
         )
 
-        st.markdown("**Export Factory Time-Series Stream (for External Optimizer / Forecaster)**")
+    with vtab3:
+        st.markdown("**Generator Utilization (%) by Operating Mode**")
+        st.plotly_chart(
+            _create_utilization_chart(df),
+            use_container_width=True,
+            config=PLOTLY_CONFIG,
+        )
+
+        if st.session_state.sim_saved_runs:
+            st.markdown("**Saved Run Comparison**")
+            st.dataframe(compare_runs(st.session_state.sim_saved_runs), use_container_width=True, hide_index=True)
+
+        st.markdown("**Export Simulation Data**")
         ex1, ex2 = st.columns(2)
         with ex1:
             st.download_button(
-                label="Download Factory Stream CSV",
-                data=stream_df.to_csv(index=False).encode("utf-8"),
-                file_name=f"factory_stream_{engine.config.scenario_name}.csv",
+                label="Download Results CSV",
+                data=df.to_csv(index=False).encode("utf-8"),
+                file_name=f"sim_{engine.config.scenario_name}.csv",
                 mime="text/csv",
                 use_container_width=True,
             )
         with ex2:
             st.download_button(
-                label="Download Factory Config JSON",
+                label="Download Config JSON",
                 data=json.dumps(engine.config.to_dict(), indent=2).encode("utf-8"),
-                file_name=f"factory_config_{engine.config.scenario_name}.json",
+                file_name=f"config_{engine.config.scenario_name}.json",
                 mime="application/json",
                 use_container_width=True,
             )
 
-        st.dataframe(stream_df, use_container_width=True, hide_index=True)
+        with st.expander("View Step-by-Step Log & Warnings"):
+            st.dataframe(df, use_container_width=True, hide_index=True)

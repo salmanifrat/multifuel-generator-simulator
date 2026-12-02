@@ -411,7 +411,7 @@ def render_data_and_export(summary_df: pd.DataFrame, hourly_c_df: pd.DataFrame) 
 def main() -> None:
     """Initialize Streamlit page layout, run real-time optimization, and render views."""
     st.set_page_config(
-        page_title="Multi-Fuel Generator Optimizer",
+        page_title="Industrial Gas-to-Electricity Simulator",
         page_icon="⚡",
         layout="wide",
         initial_sidebar_state="collapsed",
@@ -419,10 +419,10 @@ def main() -> None:
 
     base_specs, _ = get_base_inputs()
 
-    st.title("RMG Factory Gas-to-Electricity Simulator (Digital Twin)")
+    st.title("Industrial Gas-to-Electricity Simulator (Digital Twin)")
     st.caption(
-        f"Plant Reference: **{base_specs['generator']}** | Standalone Virtual Factory "
-        "Generating Demand & Fuel-Supply Streams (Optimizer Disconnected)"
+        f"Plant Reference: **{base_specs['generator']}** | Dynamic Factory Demand, "
+        "Natural Gas Hysteresis & Closed-Loop Multi-Fuel Dispatch"
     )
 
     render_simulator_tab(base_specs)

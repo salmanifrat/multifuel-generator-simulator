@@ -114,3 +114,54 @@ multifuel-generator-optimizer/
    streamlit run app.py
    ```
    *(Or `py -m streamlit run app.py` on Windows.)* Then open `http://localhost:8501` in your browser.
+
+---
+
+## Dynamic Simulation Engine (`src/simulator/`)
+
+In addition to the static 24-hour optimizer, the repository includes a modular, time-stepped **Dynamic Gas-to-Electricity Digital Twin** under `src/simulator/` that models changing industrial electricity demand, factory-level natural gas availability, Diesel/LPG availability and optional storage inventories, and Caterpillar C15 capacity limits.
+
+### Simulator Architecture
+- `src/simulator/simulation_config.py` — Validated `SimulationConfig` schema (time step `dt_minutes`, duration, seed, demand/fuel/generator parameters, scheduled events) and JSON persistence (`save_config`, `load_config`).
+- `src/simulator/state.py` — `SystemState`, `StepRecord`, and `SimulationStatus` (`idle`, `running`, `paused`, `completed`).
+- `src/simulator/demand_model.py` — `DemandModel` supporting 3-shift industrial curves, production-cycle modulation, bounded seeded noise, and manual controls (set kW, delta, multiplier, spike, shutdown).
+- `src/simulator/supply_model.py` & `src/simulator/fuel_availability.py` — Extensible factory-level gas delivery (`FactoryGasSupplyModel`, `GasSupplyNode`) plus Diesel and LPG availability/inventory tracking.
+- `src/simulator/generator_model.py` — `GeneratorModel` wrapping `src/optimizer.py` calculations while enforcing `400 kW` rated output, `25%` (`100 kW`) minimum stable load warnings, partial gas substitution, and fuel-inventory derating.
+- `src/simulator/scenario_manager.py` — All 8 predefined scenarios, custom `ScenarioDefinition`, and `ScheduledEvent` triggers.
+- `src/simulator/engine.py` — `SimulationEngine` (`start`, `step`, `pause`, `resume`, `reset`, `run`) and closed-loop controller interface (`BaselineController` vs. `OptimizerController`).
+- `src/simulator/metrics.py` — Electricity, fuel, operational, economic, and CO₂ metrics, CSV export/reload, and multi-run comparison.
+- `src/simulator/dashboard_view.py` — Interactive Streamlit **Dynamic Simulator (Digital Twin)** tab in `app.py`.
+
+### Running the Simulator & Tests
+
+Run the automated test suite independently of Streamlit:
+```bash
+pytest -v
+```
+
+Run a quick dynamic simulation from Python:
+```python
+from src.simulator import SimulationConfig, SimulationEngine, get_predefined_scenario
+
+scenario = get_predefined_scenario("simultaneous_disruptions")
+config = scenario.apply_to_config(SimulationConfig(duration_hours=24, dt_minutes=15, seed=42))
+engine = SimulationEngine(config=config)
+history_df = engine.run()
+print(engine.get_metrics())
+```
+
+### Predefined Scenarios
+1. `normal` — Standard 3-shift demand with baseline `17:00–22:00` gas outage.
+2. `high_demand` — `+25%` demand multiplier with a midday `440 kW` spike.
+3. `gas_shortage` — Gradual factory gas pressure decline (`100%` → `20%`).
+4. `sudden_gas_disruption` — Unexpected complete gas outage (`10:00–14:00`).
+5. `prolonged_gas_disruption` — Extended `14`-hour gas outage (`08:00–22:00`).
+6. `partial_gas_recovery` — Outage followed by gradual recovery to `75%`.
+7. `simultaneous_disruptions` — Concurrent demand surge (`430 kW`) and gas outage.
+8. `low_demand` — Reduced `60%` factory demand testing low-load operation.
+
+### Assumptions, Limitations & Future Optimizer Integration
+- **Minimum Stable Load**: Default `min_stable_load_ratio = 0.25` (`100 kW`) is a configurable assumption matching the lowest load point in the Caterpillar C15 datasheet.
+- **Factory-Level Gas Supply**: Gas availability (`0.0–1.0`) models deliverable gas at the factory gate, not national production or pipeline hydraulics. `GasSupplyNode` provides an extension point for future multi-node pipeline/pressure modeling.
+- **Fuel Inventory**: Unlimited by default (`None`), with optional tank capacities (`diesel_initial_inventory_l`, `lpg_initial_inventory_kg`).
+- **Closed-Loop Controller Interface**: Any custom optimization algorithm can implement `Controller.decide(state: SystemState, generator: GeneratorModel) -> ControlDecision` and be plugged into `SimulationEngine` to benchmark against `BaselineController` and `OptimizerController` under identical seeded conditions.

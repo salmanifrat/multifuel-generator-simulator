@@ -27,6 +27,7 @@ from src.optimizer import (
     load_specs,
     run_custom_optimization,
 )
+from src.simulator.dashboard_view import render_simulator_tab
 
 # Consistent color palette for operating modes across charts.
 MODE_COLORS = {
@@ -437,28 +438,36 @@ def main() -> None:
         "Captive Power Simulation (Diesel, Natural Gas & LPG)"
     )
 
-    render_kpi_cards(summary_by_name)
-    st.divider()
-
-    st.subheader("24-Hour Factory Load Profile & Optimal Fuel Dispatch (Scenario C)")
-    st.plotly_chart(
-        create_dispatch_chart(hourly_c_df, params["gas_outage_window"]),
-        width="stretch",
+    tab_optimizer, tab_simulator = st.tabs(
+        ["Static Techno-Economic Optimizer", "Dynamic Simulator (Digital Twin)"]
     )
 
-    col_left, col_right = st.columns(2)
-    with col_left:
-        st.subheader("Scenario Comparison: Annual Fuel Cost vs. LCOE")
-        st.plotly_chart(create_scenario_comparison_chart(summary_df), width="stretch")
-    with col_right:
-        st.subheader("Diesel Price Sensitivity (-20% to +30% vs. Current)")
+    with tab_optimizer:
+        render_kpi_cards(summary_by_name)
+        st.divider()
+
+        st.subheader("24-Hour Factory Load Profile & Optimal Fuel Dispatch (Scenario C)")
         st.plotly_chart(
-            create_sensitivity_chart(sensitivity_df, params["diesel_price_bdt"]),
+            create_dispatch_chart(hourly_c_df, params["gas_outage_window"]),
             width="stretch",
         )
 
-    st.divider()
-    render_data_and_export(summary_df, hourly_c_df)
+        col_left, col_right = st.columns(2)
+        with col_left:
+            st.subheader("Scenario Comparison: Annual Fuel Cost vs. LCOE")
+            st.plotly_chart(create_scenario_comparison_chart(summary_df), width="stretch")
+        with col_right:
+            st.subheader("Diesel Price Sensitivity (-20% to +30% vs. Current)")
+            st.plotly_chart(
+                create_sensitivity_chart(sensitivity_df, params["diesel_price_bdt"]),
+                width="stretch",
+            )
+
+        st.divider()
+        render_data_and_export(summary_df, hourly_c_df)
+
+    with tab_simulator:
+        render_simulator_tab(base_specs)
 
 
 if __name__ == "__main__":

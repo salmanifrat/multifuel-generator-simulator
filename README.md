@@ -13,7 +13,7 @@ Built to simulate realistic, changing operating conditions at **15-, 30-, and 60
   - Live manual overrides: set exact load (`kW`), step adjustments, production multipliers, sudden spikes, and shutdowns.
 - **Dynamic Natural Gas & Fuel Supply (`src/simulator/supply_model.py`, `fuel_availability.py`)**:
   - Models factory-gate deliverable gas flow (`m³/hr`), gradual shortages, sudden outages, partial recovery, and unpredictable/random drops.
-  - **Hysteresis (Deadband) Auto-Switch**: Configurable low cutoff (e.g., `5.0 m³/hr`) and resume threshold (e.g., `7.0 m³/hr`) to prevent rapid fuel-switching chatter.
+  - **Hysteresis (Deadband) Auto-Switch**: Calculated from the Caterpillar C15 datasheet (`34.6 L/hr × 70% = 24.22 m³/hr` at 25% minimum stable load; `26.64 m³/hr` with +10% stability margin to resume), preventing rapid fuel-switching chatter. Max 100%-load NG demand is `76.16 m³/hr` (`108.8 L/hr × 70%`).
   - Supports Diesel and LPG availability toggles and optional tank inventory depletion.
 - **Generator Physics & Capacity Limits (`src/simulator/generator_model.py`)**:
   - Enforces rated capacity (`400 kW` default for Caterpillar C15), tracks unserved/over-capacity demand, flags low-load warnings (`25%` min stable assumption), and computes fuel use, cost (`BDT`), and `CO₂` (`kg`).

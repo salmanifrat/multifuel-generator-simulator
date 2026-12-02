@@ -126,11 +126,11 @@ class FactoryGasSupplyModel:
             # Unpredictable gas availability: random drops & partial pressures at any time.
             roll = float(rng.random())
             if roll < 0.22:
-                base_ratio = float(rng.uniform(0.0, 0.06))   # Severe drop / outage
-            elif roll < 0.35:
-                base_ratio = float(rng.uniform(0.06, 0.12))  # Borderline / deadband zone
+                base_ratio = float(rng.uniform(0.0, 0.28))   # Severe drop (< 24.22 m3/hr cutoff)
+            elif roll < 0.38:
+                base_ratio = float(rng.uniform(0.28, 0.40))  # Borderline / deadband zone (~21–30 m3/hr)
             else:
-                base_ratio = float(rng.uniform(0.60, 1.00))  # Normal / strong flow
+                base_ratio = float(rng.uniform(0.65, 1.00))  # Normal / strong flow
         else:
             # "normal" or "custom"
             base_ratio = self.config.gas_base_ratio

@@ -73,12 +73,16 @@ class SimulationConfig:
     gas_noise_amplitude: float = 0.0
     gas_outage_start_hour: int = 17
     gas_outage_end_hour: int = 22
-    max_factory_gas_flow_m3_hr: float = 80.0
+    # Calculated from data/specs.json (Caterpillar C15):
+    # - 100% load (400 kW): 108.8 L/hr * 10 kWh/L * 0.70 / 10 kWh/m3 = 76.16 m³/hr
+    # - 25% min stable load (100 kW): 34.6 L/hr * 10 kWh/L * 0.70 / 10 kWh/m3 = 24.22 m³/hr
+    max_factory_gas_flow_m3_hr: float = 76.16
 
     # Hysteresis (deadband) switching thresholds for Natural Gas flow (m³/hr)
+    # Low cutoff = 24.22 m³/hr (min stable load NG demand); Resume = 26.64 m³/hr (+10% stability margin)
     gas_hysteresis_enabled: bool = True
-    gas_cutoff_m3_hr: float = 5.0   # Switch OFF NG when flow drops below this
-    gas_resume_m3_hr: float = 7.0   # Switch ON NG only when flow recovers to >= this
+    gas_cutoff_m3_hr: float = 24.22
+    gas_resume_m3_hr: float = 26.64
 
     # Diesel and LPG availability & optional storage inventory
     diesel_available: bool = True

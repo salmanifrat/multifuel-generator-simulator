@@ -254,11 +254,25 @@ def _render_factory_page(base_specs: dict[str, Any]) -> None:
         )
     with h2:
         gas_cutoff = float(
-            st.number_input("Stop NG below (m³/hr)", min_value=0.0, max_value=80.0, value=5.0, step=0.5)
+            st.number_input(
+                "Stop NG below (m³/hr)",
+                min_value=0.0,
+                max_value=76.16,
+                value=24.22,
+                step=0.5,
+                help="Calculated C15 25%-load dual-fuel NG requirement: 34.6 L/hr × 70% = 24.22 m³/hr.",
+            )
         )
     with h3:
         gas_resume = float(
-            st.number_input("Resume NG above (m³/hr)", min_value=gas_cutoff, max_value=80.0, value=max(7.0, gas_cutoff), step=0.5)
+            st.number_input(
+                "Resume NG above (m³/hr)",
+                min_value=gas_cutoff,
+                max_value=76.16,
+                value=max(26.64, gas_cutoff),
+                step=0.5,
+                help="10% stability margin above the 24.22 m³/hr minimum-load NG requirement.",
+            )
         )
 
     with st.expander("Advanced Factory Settings & Custom Events", expanded=False):

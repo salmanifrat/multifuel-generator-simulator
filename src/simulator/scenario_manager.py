@@ -222,7 +222,7 @@ PREDEFINED_SCENARIOS: dict[str, ScenarioDefinition] = {
     "unpredictable_gas": ScenarioDefinition(
         key="unpredictable_gas",
         title="9. Unpredictable Gas Drops (No Fixed Time)",
-        description="Gas flow fluctuates randomly at any hour, testing the 5–7 m³/hr hysteresis auto-switch.",
+        description="Gas flow fluctuates randomly at any hour, testing the calculated 24.2–26.6 m³/hr auto-switch.",
         config_overrides={
             "gas_availability_mode": "random_disruptions",
             "gas_hysteresis_enabled": True,

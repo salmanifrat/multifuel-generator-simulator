@@ -267,26 +267,24 @@ def test_all_predefined_scenarios_run_cleanly(base_specs: dict) -> None:
         assert len(df) == 24
 
 
-def test_gas_hysteresis_deadband_5_to_7(base_specs: dict) -> None:
-    # max_factory_gas_flow_m3_hr = 80.0 -> ratios 0.125=10, 0.05=4, 0.075=6, 0.09375=7.5
+def test_gas_hysteresis_deadband(base_specs: dict) -> None:
+    # Default C15 calculated thresholds: max=76.16 m3/hr, cutoff=24.22, resume=26.64
     cfg = SimulationConfig(
         duration_hours=4,
         dt_minutes=60,
         gas_availability_mode="normal",
-        gas_base_ratio=0.125,  # 10.0 m3/hr initially
+        gas_base_ratio=0.50,  # 38.08 m3/hr initially (>= 24.22)
         gas_hysteresis_enabled=True,
-        gas_cutoff_m3_hr=5.0,
-        gas_resume_m3_hr=7.0,
     )
     engine = SimulationEngine(config=cfg, specs=base_specs)
     engine.start()
 
-    r0 = engine.step()  # 10.0 m3/hr -> NG ON
-    engine.fuel_model.set_gas_ratio(0.05)  # 4.0 m3/hr (< 5.0)
+    r0 = engine.step()  # 38.08 m3/hr -> NG ON
+    engine.fuel_model.set_gas_ratio(0.25)  # 19.04 m3/hr (< 24.22)
     r1 = engine.step()  # -> NG OFF (switches to LPG)
-    engine.fuel_model.set_gas_ratio(0.075)  # 6.0 m3/hr (in 5..7 deadband)
+    engine.fuel_model.set_gas_ratio(0.33)  # 25.13 m3/hr (in 24.22..26.64 deadband)
     r2 = engine.step()  # -> NG STAYS OFF!
-    engine.fuel_model.set_gas_ratio(0.09375)  # 7.5 m3/hr (>= 7.0)
+    engine.fuel_model.set_gas_ratio(0.40)  # 30.46 m3/hr (>= 26.64)
     r3 = engine.step()  # -> NG RESUMES ON!
 
     assert r0 is not None and r0.gas_switch_active is True and r0.mode == MODE_DUAL_NG

@@ -144,38 +144,45 @@ export const App: React.FC = () => {
             </div>
           ) : !snapshot ? (
             <div className="panel">Connecting to Python simulation engine...</div>
-          ) : page === "overview" ? (
-            <OverviewPage
-              snapshot={snapshot}
-              onNavigate={setPage}
-              onStartAndOpenTwin={handleStartAndOpenTwin}
-            />
-          ) : page === "twin" ? (
-            <LiveTwinPage
-              snapshot={snapshot}
-              onControl={handleControl}
-              onIntervene={handleIntervene}
-            />
-          ) : page === "scenarios" ? (
-            <ScenariosPage
-              scenarios={scenarios}
-              activeScenario={snapshot.config.scenario_name}
-              onLaunchScenario={handleLaunchScenario}
-            />
-          ) : page === "comparison" ? (
-            <ComparisonPage
-              config={snapshot.config}
-              comparison={comparison}
-              onRunCompare={handleRunCompare}
-            />
-          ) : page === "analytics" ? (
-            <AnalyticsPage snapshot={snapshot} />
           ) : (
-            <ConfigPage
-              config={snapshot.config}
-              specs={snapshot.specs}
-              onApplyConfig={handleConfigure}
-            />
+            <>
+              <div style={{ display: page === "twin" ? "block" : "none" }}>
+                <LiveTwinPage
+                  snapshot={snapshot}
+                  onControl={handleControl}
+                  onIntervene={handleIntervene}
+                />
+              </div>
+              {page === "overview" && (
+                <OverviewPage
+                  snapshot={snapshot}
+                  onNavigate={setPage}
+                  onStartAndOpenTwin={handleStartAndOpenTwin}
+                />
+              )}
+              {page === "scenarios" && (
+                <ScenariosPage
+                  scenarios={scenarios}
+                  activeScenario={snapshot.config.scenario_name}
+                  onLaunchScenario={handleLaunchScenario}
+                />
+              )}
+              {page === "comparison" && (
+                <ComparisonPage
+                  config={snapshot.config}
+                  comparison={comparison}
+                  onRunCompare={handleRunCompare}
+                />
+              )}
+              {page === "analytics" && <AnalyticsPage snapshot={snapshot} />}
+              {page === "config" && (
+                <ConfigPage
+                  config={snapshot.config}
+                  specs={snapshot.specs}
+                  onApplyConfig={handleConfigure}
+                />
+              )}
+            </>
           )}
         </main>
       </div>

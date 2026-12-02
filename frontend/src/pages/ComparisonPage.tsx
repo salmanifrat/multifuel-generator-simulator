@@ -73,12 +73,12 @@ export const ComparisonPage: React.FC<Props> = ({ config, comparison, onRunCompa
               <ResponsiveContainer>
                 <BarChart
                   data={comparison.map((c) => ({
-                    name: c.label,
+                    name: c.key === "MILP" ? "MILP Horizon" : `Mode ${c.key}`,
                     cost: Math.round(c.metrics.total_operating_cost_bdt),
                   }))}
                 >
                   <CartesianGrid stroke="#1e2d3d" strokeDasharray="3 3" />
-                  <XAxis dataKey="name" stroke="#94A3B3" fontSize={11} />
+                  <XAxis dataKey="name" stroke="#94A3B3" fontSize={12} interval={0} />
                   <YAxis stroke="#94A3B3" fontSize={11} />
                   <Tooltip contentStyle={{ background: "#111B26", border: "1px solid #263746", fontSize: 12 }} />
                   <Bar dataKey="cost" name="Operating Cost (BDT)" fill="#4DA3FF" radius={[5, 5, 0, 0]} />

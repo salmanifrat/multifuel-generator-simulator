@@ -1,0 +1,1 @@
+{"root":["./src/app.tsx","./src/api.ts","./src/main.tsx","./src/types.ts","./src/components/digitaltwin3d.tsx","./src/components/instruments.tsx","./src/pages/analyticspage.tsx","./src/pages/comparisonpage.tsx","./src/pages/configpage.tsx","./src/pages/livetwinpage.tsx","./src/pages/overviewpage.tsx","./src/pages/scenariospage.tsx"],"version":"5.7.3"}

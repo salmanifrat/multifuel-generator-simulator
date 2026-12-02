@@ -54,7 +54,12 @@ class SimulationConfig:
 
     # Scenario and controller selection
     scenario_name: str = "normal"
-    controller_mode: str = "optimizer"  # "baseline" or "optimizer"
+    controller_mode: str = "optimizer"  # "diesel_only", "baseline", "optimizer", or "milp"
+
+    # Switching & multi-period optimization parameters
+    switching_cost_bdt: float = 0.0
+    min_mode_hold_steps: int = 0
+    lookahead_horizon_steps: int = 6
 
     # Demand configuration
     hourly_load_factors: dict[int, float] = field(
@@ -117,8 +122,14 @@ class SimulationConfig:
             raise ValueError("duration_hours must be > 0.")
         if self.dt_minutes <= 0 or self.dt_minutes > 60:
             raise ValueError("dt_minutes must be between 1 and 60.")
-        if self.controller_mode not in ("baseline", "optimizer", "diesel_only"):
-            raise ValueError("controller_mode must be 'baseline', 'optimizer', or 'diesel_only'.")
+        if self.controller_mode not in ("baseline", "optimizer", "diesel_only", "milp"):
+            raise ValueError("controller_mode must be 'baseline', 'optimizer', 'diesel_only', or 'milp'.")
+        if self.switching_cost_bdt < 0:
+            raise ValueError("switching_cost_bdt must be >= 0.")
+        if self.min_mode_hold_steps < 0:
+            raise ValueError("min_mode_hold_steps must be >= 0.")
+        if self.lookahead_horizon_steps < 1:
+            raise ValueError("lookahead_horizon_steps must be >= 1.")
         if self.demand_multiplier < 0:
             raise ValueError("demand_multiplier must be >= 0.")
         if self.demand_noise_amplitude < 0 or self.demand_noise_amplitude > 0.5:

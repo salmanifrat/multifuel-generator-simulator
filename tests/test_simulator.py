@@ -21,6 +21,7 @@ from src.optimizer import (
 from src.simulator import (
     BaselineController,
     DieselBaselineController,
+    MILPOptimizerController,
     OptimizerController,
     SimulationConfig,
     SimulationEngine,
@@ -311,3 +312,82 @@ def test_diesel_only_scenario_a_controller(base_specs: dict) -> None:
     assert (df_a["lpg_kg"] == 0.0).all()
     assert eng_a.get_metrics()["total_operating_cost_bdt"] >= eng_b.get_metrics()["total_operating_cost_bdt"]
     assert eng_b.get_metrics()["total_operating_cost_bdt"] >= eng_c.get_metrics()["total_operating_cost_bdt"]
+
+
+def test_runtime_manual_interventions_and_event_log(base_specs: dict) -> None:
+    cfg = SimulationConfig(duration_hours=6, dt_minutes=60, demand_noise_amplitude=0.0)
+    engine = SimulationEngine(config=cfg, specs=base_specs)
+    engine.start()
+
+    engine.intervene_demand_set(250.0)
+    r0 = engine.step()
+    engine.intervene_gas_ratio(0.0, duration_hours=2.0)
+    r1 = engine.step()
+    engine.intervene_lpg_available(False)
+    r2 = engine.step()
+    engine.intervene_shutdown(duration_hours=1.0)
+    r3 = engine.step()
+
+    assert r0 is not None and r0.demand_kw == 250.0
+    assert r1 is not None and r1.mode == MODE_DUAL_LPG
+    assert r2 is not None and r2.mode == MODE_DIESEL
+    assert r3 is not None and r3.demand_kw == 0.0 and r3.generated_kw == 0.0
+    assert len(engine.event_log) >= 4
+
+
+def test_fuel_inventory_aware_dispatch(base_specs: dict) -> None:
+    # At 300 kW, Dual-Fuel LPG needs ~46.8 kg/hr. With only 5 kg LPG and 500 L Diesel,
+    # both OptimizerController and MILPOptimizerController must choose 100% Diesel.
+    for ctrl_mode in ("optimizer", "milp"):
+        cfg = SimulationConfig(
+            duration_hours=2,
+            dt_minutes=60,
+            controller_mode=ctrl_mode,
+            gas_availability_mode="always_unavailable",
+            diesel_initial_inventory_l=500.0,
+            lpg_initial_inventory_kg=5.0,
+        )
+        engine = SimulationEngine(config=cfg, specs=base_specs)
+        engine.demand_model.set_manual_demand(300.0)
+        rec = engine.step()
+        assert rec is not None
+        assert rec.mode == MODE_DIESEL
+        assert rec.unserved_kw == 0.0
+
+
+def test_switching_restriction_min_mode_hold(base_specs: dict) -> None:
+    # Start on LPG (gas=0), then restore gas at step 1 -> must hold LPG for 3 steps!
+    cfg = SimulationConfig(
+        duration_hours=4,
+        dt_minutes=60,
+        gas_availability_mode="normal",
+        gas_base_ratio=0.0,
+        gas_hysteresis_enabled=False,
+        min_mode_hold_steps=3,
+    )
+    engine = SimulationEngine(config=cfg, specs=base_specs)
+    engine.start()
+    r0 = engine.step()  # Step 1 on LPG (hold=1)
+    engine.fuel_model.set_gas_ratio(1.0)
+    r1 = engine.step()  # hold=1 < 3 -> must stay on LPG!
+    r2 = engine.step()  # hold=2 < 3 -> must stay on LPG!
+    r3 = engine.step()  # hold=3 >= 3 -> allowed to switch to NG!
+
+    assert r0 is not None and r0.mode == MODE_DUAL_LPG
+    assert r1 is not None and r1.mode == MODE_DUAL_LPG
+    assert r2 is not None and r2.mode == MODE_DUAL_LPG
+    assert r3 is not None and r3.mode == MODE_DUAL_NG
+
+
+def test_milp_controller_matches_or_beats_baseline(base_specs: dict) -> None:
+    cfg_base = SimulationConfig(duration_hours=24, dt_minutes=60, seed=42, controller_mode="baseline")
+    cfg_milp = SimulationConfig(duration_hours=24, dt_minutes=60, seed=42, controller_mode="milp")
+
+    eng_base = SimulationEngine(config=cfg_base, specs=base_specs, controller=BaselineController())
+    eng_milp = SimulationEngine(config=cfg_milp, specs=base_specs, controller=MILPOptimizerController())
+
+    df_base = eng_base.run()
+    df_milp = eng_milp.run()
+
+    assert len(df_base) == 24 and len(df_milp) == 24
+    assert eng_milp.get_metrics()["total_operating_cost_bdt"] <= eng_base.get_metrics()["total_operating_cost_bdt"]

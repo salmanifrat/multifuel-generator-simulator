@@ -39,6 +39,7 @@ class SystemState:
     # Generator state
     generator_status: str = "standby"  # "running", "standby", "constrained", "offline_no_fuel"
     last_mode: str | None = None
+    mode_hold_steps: int = 0
     last_output_kw: float = 0.0
     last_unserved_kw: float = 0.0
 

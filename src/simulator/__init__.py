@@ -18,6 +18,7 @@ from src.simulator.engine import (
 )
 from src.simulator.fuel_availability import FuelAvailabilityModel
 from src.simulator.generator_model import GeneratorModel
+from src.simulator.milp_controller import MILPOptimizerController
 from src.simulator.metrics import (
     compare_runs,
     compute_simulation_metrics,
@@ -49,6 +50,7 @@ __all__ = [
     "FuelAvailabilityModel",
     "GasSupplyNode",
     "GeneratorModel",
+    "MILPOptimizerController",
     "OptimizerController",
     "PREDEFINED_SCENARIOS",
     "ScenarioDefinition",

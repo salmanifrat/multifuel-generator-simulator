@@ -68,27 +68,8 @@ class GeneratorModel:
                 capped_output_kw = 0.0
                 status = "standby"
 
-        # 3. Zero-load standby check.
-        if capped_output_kw <= 0.0:
-            return {
-                "generated_kw": 0.0,
-                "unserved_kw": max(0.0, demand_kw),
-                "mode": MODE_DIESEL,
-                "diesel_l": 0.0,
-                "ng_m3": 0.0,
-                "lpg_kg": 0.0,
-                "fuel_cost_bdt": 0.0,
-                "om_cost_bdt": 0.0,
-                "total_cost_bdt": 0.0,
-                "co2_kg": 0.0,
-                "generator_status": "standby",
-                "utilization_pct": 0.0,
-                "warnings": warnings,
-            }
-
-        # 4. Fuel availability & mode feasibility.
-        if not diesel_available:
-            # Compression-ignition Caterpillar C15 requires pilot diesel in all modes.
+        # 3. Fuel availability check when demand > 0 (pilot diesel required in all modes).
+        if demand_kw > 0.0 and not diesel_available:
             warnings.append("Diesel unavailable: generator cannot operate (pilot diesel required).")
             return {
                 "generated_kw": 0.0,
@@ -102,6 +83,24 @@ class GeneratorModel:
                 "total_cost_bdt": 0.0,
                 "co2_kg": 0.0,
                 "generator_status": "offline_no_fuel",
+                "utilization_pct": 0.0,
+                "warnings": warnings,
+            }
+
+        # 4. Zero-load standby check.
+        if capped_output_kw <= 0.0:
+            return {
+                "generated_kw": 0.0,
+                "unserved_kw": max(0.0, demand_kw),
+                "mode": MODE_DIESEL,
+                "diesel_l": 0.0,
+                "ng_m3": 0.0,
+                "lpg_kg": 0.0,
+                "fuel_cost_bdt": 0.0,
+                "om_cost_bdt": 0.0,
+                "total_cost_bdt": 0.0,
+                "co2_kg": 0.0,
+                "generator_status": "standby",
                 "utilization_pct": 0.0,
                 "warnings": warnings,
             }
@@ -187,10 +186,16 @@ class GeneratorModel:
             "warnings": warnings,
         }
 
-    def estimate_mode_cost_per_hr(self, load_kw: float, mode: str, gas_available_ratio: float = 1.0) -> float:
-        """Helper for controllers to compare hourly fuel cost across modes."""
+    def estimate_mode_requirements(
+        self,
+        load_kw: float,
+        mode: str,
+        gas_available_ratio: float = 1.0,
+        dt_hours: float = 1.0,
+    ) -> dict[str, float]:
+        """Estimate fuel quantities (L, m3, kg) and fuel cost for one step."""
         if load_kw <= 0:
-            return 0.0
+            return {"diesel_l": 0.0, "ng_m3": 0.0, "lpg_kg": 0.0, "fuel_cost_bdt": 0.0}
         step_specs = self.specs
         if mode == MODE_DUAL_NG and 0.0 < gas_available_ratio < 1.0:
             step_specs = copy.deepcopy(self.specs)
@@ -198,4 +203,42 @@ class GeneratorModel:
             scaled_max = base_max * gas_available_ratio
             step_specs["dual_fuel_substitution"]["max_gas_ratio"] = scaled_max
             step_specs["dual_fuel_substitution"]["min_pilot_diesel_ratio"] = 1.0 - scaled_max
-        return calculate_hourly_mode_metrics(load_kw, mode, step_specs)["fuel_cost_bdt"]
+        hourly = calculate_hourly_mode_metrics(load_kw, mode, step_specs)
+        return {
+            "diesel_l": hourly["diesel_l"] * dt_hours,
+            "ng_m3": hourly["ng_m3"] * dt_hours,
+            "lpg_kg": hourly["lpg_kg"] * dt_hours,
+            "fuel_cost_bdt": hourly["fuel_cost_bdt"] * dt_hours,
+        }
+
+    def can_sustain_mode(
+        self,
+        load_kw: float,
+        mode: str,
+        gas_available_ratio: float,
+        diesel_available: bool,
+        lpg_available: bool,
+        diesel_inventory_l: float | None,
+        lpg_inventory_kg: float | None,
+        dt_hours: float,
+    ) -> bool:
+        """Check whether remaining tank inventories and fuel availability can sustain `mode`."""
+        if load_kw <= 0:
+            return True
+        if not diesel_available:
+            return False
+        if mode == MODE_DUAL_NG and gas_available_ratio <= 0.0:
+            return False
+        if mode == MODE_DUAL_LPG and not lpg_available:
+            return False
+
+        req = self.estimate_mode_requirements(load_kw, mode, gas_available_ratio, dt_hours)
+        if diesel_inventory_l is not None and req["diesel_l"] > diesel_inventory_l + 1e-9:
+            return False
+        if lpg_inventory_kg is not None and req["lpg_kg"] > lpg_inventory_kg + 1e-9:
+            return False
+        return True
+
+    def estimate_mode_cost_per_hr(self, load_kw: float, mode: str, gas_available_ratio: float = 1.0) -> float:
+        """Helper for controllers to compare hourly fuel cost across modes."""
+        return self.estimate_mode_requirements(load_kw, mode, gas_available_ratio, dt_hours=1.0)["fuel_cost_bdt"]

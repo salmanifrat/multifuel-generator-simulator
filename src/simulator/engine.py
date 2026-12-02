@@ -78,29 +78,65 @@ class BaselineController:
 
 class OptimizerController:
     """
-    Optimizer-controlled operating mode integrating `src/optimizer.py` calculations.
+    Baseline smart controller integrating `src/optimizer.py` calculations.
 
-    Evaluates all physically available operating modes for the current system state
-    and selects the lowest-cost mode.
+    Evaluates all physically available AND inventory-sustainable operating modes
+    for the current system state and selects the lowest-cost mode (accounting for
+    switching cost and minimum-hold restrictions).
     """
 
     def decide(self, state: SystemState, generator: GeneratorModel) -> ControlDecision:
+        cfg = generator.config
+        dt_h = cfg.dt_hours
         target = min(state.demand_kw, generator.rated_power_kw)
         if target <= 0.0 or not state.diesel_available:
-            return ControlDecision(mode=MODE_DIESEL, target_output_kw=target)
+            return ControlDecision(mode=MODE_DIESEL, target_output_kw=0.0)
 
-        candidates = [MODE_DIESEL]
-        if state.lpg_available:
-            candidates.append(MODE_DUAL_LPG)
-        if state.gas_available_ratio > 0.0:
-            candidates.append(MODE_DUAL_NG)
+        # Enforce minimum mode hold restriction if configured and current mode is sustainable.
+        if (
+            state.last_mode is not None
+            and cfg.min_mode_hold_steps > 0
+            and state.mode_hold_steps < cfg.min_mode_hold_steps
+            and generator.can_sustain_mode(
+                target,
+                state.last_mode,
+                state.gas_available_ratio,
+                state.diesel_available,
+                state.lpg_available,
+                state.diesel_inventory_l,
+                state.lpg_inventory_kg,
+                dt_h,
+            )
+        ):
+            return ControlDecision(mode=state.last_mode, target_output_kw=target)
 
-        best_mode = min(
-            candidates,
-            key=lambda m: generator.estimate_mode_cost_per_hr(
-                target, m, gas_available_ratio=state.gas_available_ratio
-            ),
-        )
+        candidates: list[str] = []
+        for mode in (MODE_DIESEL, MODE_DUAL_LPG, MODE_DUAL_NG):
+            if generator.can_sustain_mode(
+                target,
+                mode,
+                state.gas_available_ratio,
+                state.diesel_available,
+                state.lpg_available,
+                state.diesel_inventory_l,
+                state.lpg_inventory_kg,
+                dt_h,
+            ):
+                candidates.append(mode)
+
+        if not candidates:
+            # No mode can sustain full target load -> fall back to diesel/NG/LPG for partial derated step
+            candidates = [MODE_DIESEL]
+
+        def effective_step_cost(m: str) -> float:
+            step_cost = generator.estimate_mode_requirements(
+                target, m, gas_available_ratio=state.gas_available_ratio, dt_hours=dt_h
+            )["fuel_cost_bdt"]
+            if state.last_mode is not None and m != state.last_mode:
+                step_cost += cfg.switching_cost_bdt
+            return step_cost
+
+        best_mode = min(candidates, key=effective_step_cost)
         return ControlDecision(mode=best_mode, target_output_kw=target)
 
 
@@ -130,6 +166,9 @@ class SimulationEngine:
             self.controller = DieselBaselineController()
         elif self.config.controller_mode == "baseline":
             self.controller = BaselineController()
+        elif self.config.controller_mode == "milp":
+            from src.simulator.milp_controller import MILPOptimizerController
+            self.controller = MILPOptimizerController(horizon_steps=self.config.lookahead_horizon_steps)
         else:
             self.controller = OptimizerController()
 
@@ -146,6 +185,7 @@ class SimulationEngine:
         )
         self.state: SystemState = self._initial_state()
         self.history: list[StepRecord] = []
+        self.event_log: list[dict[str, Any]] = []
 
     @staticmethod
     def _apply_spec_overrides(base_specs: dict[str, Any], config: SimulationConfig) -> dict[str, Any]:
@@ -200,7 +240,60 @@ class SimulationEngine:
         )
         self.state = self._initial_state()
         self.history.clear()
+        self.event_log.clear()
         self.status = SimulationStatus.IDLE
+
+    # --- Runtime manual interventions with event logging ---
+    def log_event(self, source: str, action: str, detail: str) -> None:
+        self.event_log.append(
+            {
+                "step": self.state.step_index,
+                "sim_time_hours": round(self.state.step_index * self.config.dt_hours, 2),
+                "source": source,
+                "action": action,
+                "detail": detail,
+            }
+        )
+
+    def _next_sim_hour(self) -> float:
+        return round(self.state.step_index * self.config.dt_hours, 6)
+
+    def intervene_demand_delta(self, delta_kw: float) -> None:
+        self.demand_model.adjust_demand(delta_kw)
+        self.log_event("Manual", "Demand Adjust", f"{delta_kw:+.1f} kW")
+
+    def intervene_demand_set(self, demand_kw: float) -> None:
+        self.demand_model.set_manual_demand(demand_kw, current_sim_hour=self._next_sim_hour())
+        self.log_event("Manual", "Demand Override", f"Set to {demand_kw:.1f} kW")
+
+    def intervene_demand_spike(self, spike_kw: float, duration_hours: float = 2.0) -> None:
+        self.demand_model.trigger_spike(spike_kw, duration_hours=duration_hours, current_sim_hour=self._next_sim_hour())
+        self.log_event("Manual", "Demand Spike", f"{spike_kw:.1f} kW for {duration_hours:.1f}h")
+
+    def intervene_shutdown(self, duration_hours: float = 2.0) -> None:
+        self.demand_model.trigger_shutdown(duration_hours=duration_hours, current_sim_hour=self._next_sim_hour())
+        self.log_event("Manual", "Factory Shutdown", f"0 kW for {duration_hours:.1f}h")
+
+    def intervene_clear_demand(self) -> None:
+        self.demand_model.clear_manual_override()
+        self.log_event("Manual", "Demand Restored", "Cleared manual demand overrides")
+
+    def intervene_gas_ratio(self, ratio: float, duration_hours: float | None = None) -> None:
+        self.fuel_model.set_gas_ratio(ratio, duration_hours=duration_hours, current_sim_hour=self._next_sim_hour())
+        dur_str = "persistent" if duration_hours is None else f"{duration_hours:.1f}h"
+        self.log_event("Manual", "Gas Supply Set", f"{ratio * 100:.0f}% ({dur_str})")
+
+    def intervene_gas_restore(self) -> None:
+        self.fuel_model.restore_gas()
+        self.log_event("Manual", "Gas Supply Restored", "Returned to scenario profile")
+
+    def intervene_diesel_available(self, available: bool) -> None:
+        self.fuel_model.set_diesel_available(available)
+        self.log_event("Manual", "Diesel Availability", "Available" if available else "Unavailable")
+
+    def intervene_lpg_available(self, available: bool) -> None:
+        self.fuel_model.set_lpg_available(available)
+        self.log_event("Manual", "LPG Availability", "Available" if available else "Unavailable")
 
     def _apply_scheduled_events(self, sim_hour: float) -> list[str]:
         """Trigger scheduled events whose start_hour has arrived and track active ones."""
@@ -291,6 +384,8 @@ class SimulationEngine:
             self._gas_switch_active = avail["gas_available_ratio"] > 0.0
             effective_gas_ratio = avail["gas_available_ratio"]
 
+        prev_mode = self.state.last_mode
+        prev_hold = self.state.mode_hold_steps
         self.state = SystemState(
             step_index=step_idx,
             sim_time_hours=sim_hour,
@@ -304,6 +399,8 @@ class SimulationEngine:
             lpg_available=avail["lpg_available"],
             diesel_inventory_l=avail["diesel_inventory_l"],
             lpg_inventory_kg=avail["lpg_inventory_kg"],
+            last_mode=prev_mode,
+            mode_hold_steps=prev_hold,
             active_events=active_events,
         )
 
@@ -325,6 +422,12 @@ class SimulationEngine:
         all_warnings = hysteresis_warnings + eval_res["warnings"] + depletion_warnings
 
         self.state.generator_status = eval_res["generator_status"]
+        if eval_res["mode"] == prev_mode:
+            self.state.mode_hold_steps = prev_hold + 1
+        else:
+            if prev_mode is not None:
+                self.log_event("Controller", "Mode Switched", f"{prev_mode} -> {eval_res['mode']}")
+            self.state.mode_hold_steps = 1
         self.state.last_mode = eval_res["mode"]
         self.state.last_output_kw = eval_res["generated_kw"]
         self.state.last_unserved_kw = eval_res["unserved_kw"]

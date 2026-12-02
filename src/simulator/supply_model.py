@@ -122,6 +122,15 @@ class FactoryGasSupplyModel:
         elif mode == "baseline_outage_17_22":
             start_hr, end_hr = sorted((self.config.gas_outage_start_hour, self.config.gas_outage_end_hour))
             base_ratio = 0.0 if (start_hr <= hour_of_day <= end_hr) else self.config.gas_base_ratio
+        elif mode == "random_disruptions":
+            # Unpredictable gas availability: random drops & partial pressures at any time.
+            roll = float(rng.random())
+            if roll < 0.22:
+                base_ratio = float(rng.uniform(0.0, 0.06))   # Severe drop / outage
+            elif roll < 0.35:
+                base_ratio = float(rng.uniform(0.06, 0.12))  # Borderline / deadband zone
+            else:
+                base_ratio = float(rng.uniform(0.60, 1.00))  # Normal / strong flow
         else:
             # "normal" or "custom"
             base_ratio = self.config.gas_base_ratio

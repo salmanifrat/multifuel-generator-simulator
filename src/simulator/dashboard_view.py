@@ -99,20 +99,34 @@ def _create_power_chart(df: pd.DataFrame, rated_kw: float) -> go.Figure:
     return fig
 
 
-def _create_fuel_supply_chart(df: pd.DataFrame) -> go.Figure:
+def _create_fuel_supply_chart(df: pd.DataFrame, cutoff_m3_hr: float, resume_m3_hr: float) -> go.Figure:
     has_inventory = df["diesel_inventory_l"].notna().any() or df["lpg_inventory_kg"].notna().any()
     fig = make_subplots(specs=[[{"secondary_y": has_inventory}]])
 
     fig.add_trace(
         go.Scatter(
             x=df["sim_time_hours"],
-            y=df["gas_available_ratio"] * 100.0,
-            name="Natural Gas Availability (%)",
+            y=df["gas_flow_m3_hr"],
+            name="Gas Flow (m³/hr)",
             line=dict(color="#10B981", width=2.5),
             fill="tozeroy",
             fillcolor="rgba(16, 185, 129, 0.10)",
         ),
         secondary_y=False,
+    )
+    fig.add_hline(
+        y=cutoff_m3_hr,
+        line_dash="dot",
+        line_color="#EF4444",
+        annotation_text=f"Stop NG < {cutoff_m3_hr:.1f} m³/hr",
+        annotation_position="bottom left",
+    )
+    fig.add_hline(
+        y=resume_m3_hr,
+        line_dash="dash",
+        line_color="#F59E0B",
+        annotation_text=f"Resume NG >= {resume_m3_hr:.1f} m³/hr",
+        annotation_position="top left",
     )
     if df["diesel_inventory_l"].notna().any():
         fig.add_trace(
@@ -141,7 +155,7 @@ def _create_fuel_supply_chart(df: pd.DataFrame) -> go.Figure:
         height=330,
         margin=dict(t=40, b=45, l=55, r=55 if has_inventory else 30),
     )
-    fig.update_yaxes(title_text="Gas Availability (%)", range=[0, 105], secondary_y=False)
+    fig.update_yaxes(title_text="Gas Flow (m³/hr)", rangemode="tozero", secondary_y=False)
     if has_inventory:
         fig.update_yaxes(title_text="Tank Inventory (L / kg)", secondary_y=True)
     return fig
@@ -222,7 +236,7 @@ def render_simulator_tab(base_specs: dict[str, Any]) -> None:
     scen_map = {s.key: s for s in scenarios}
 
     # --- 1. Minimalistic Primary Control Bar ---
-    st.markdown("#### Quick Simulation Setup")
+    st.markdown("#### Step 1: Choose Scenario & Gas Auto-Switch Limits")
     c1, c2, c3, c4 = st.columns([2.2, 1, 1, 1.4])
     with c1:
         selected_scen_key = st.selectbox(
@@ -234,20 +248,36 @@ def render_simulator_tab(base_specs: dict[str, Any]) -> None:
     with c2:
         duration_hours = st.selectbox("Duration", [24, 48, 72, 168], format_func=lambda h: f"{h} hrs")
     with c3:
-        dt_minutes = st.selectbox("Step Size", [60, 30, 15], format_func=lambda m: f"{m} min")
+        dt_minutes = st.selectbox("Time Interval", [60, 30, 15], format_func=lambda m: f"{m} min")
     with c4:
         controller_labels = {
-            "optimizer": "Smart Optimizer (Scenario C)",
-            "baseline": "Dual-Fuel NG (Scenario B)",
-            "diesel_only": "100% Diesel Only (Scenario A)",
+            "optimizer": "Smart Optimizer (C)",
+            "baseline": "NG + Diesel Only (B)",
+            "diesel_only": "100% Diesel Only (A)",
         }
         controller_mode = st.selectbox(
-            "Controller",
+            "Operating Mode",
             ["optimizer", "baseline", "diesel_only"],
             format_func=lambda m: controller_labels[m],
         )
 
     st.caption(scen_map[selected_scen_key].description)
+
+    h1, h2, h3 = st.columns([1.2, 1, 1])
+    with h1:
+        hysteresis_on = st.checkbox(
+            "Enable Gas Flow Auto-Switch Gap",
+            value=True,
+            help="Prevents rapid switching: stops NG below the low limit and only resumes NG above the high limit.",
+        )
+    with h2:
+        gas_cutoff = float(
+            st.number_input("Stop NG below (m³/hr)", min_value=0.0, max_value=80.0, value=5.0, step=0.5)
+        )
+    with h3:
+        gas_resume = float(
+            st.number_input("Resume NG above (m³/hr)", min_value=gas_cutoff, max_value=80.0, value=max(7.0, gas_cutoff), step=0.5)
+        )
 
     # --- 2. Optional Advanced Parameters & Live Interventions (Collapsed by Default) ---
     with st.expander("Advanced Parameters, Fuel Tanks & Live Manual Overrides", expanded=False):
@@ -364,6 +394,9 @@ def render_simulator_tab(base_specs: dict[str, Any]) -> None:
             demand_multiplier=demand_mult,
             demand_noise_amplitude=noise_amp,
             gas_base_ratio=gas_base,
+            gas_hysteresis_enabled=hysteresis_on,
+            gas_cutoff_m3_hr=gas_cutoff,
+            gas_resume_m3_hr=gas_resume,
             diesel_available=diesel_avail,
             lpg_available=lpg_avail,
             diesel_initial_inventory_l=diesel_tank_l,
@@ -450,9 +483,13 @@ def render_simulator_tab(base_specs: dict[str, Any]) -> None:
         )
 
     with vtab2:
-        st.markdown("**Natural Gas Availability & Fuel Tank Inventory**")
+        st.markdown("**Natural Gas Flow (with Auto-Switch Limits) & Tank Inventory**")
         st.plotly_chart(
-            _create_fuel_supply_chart(df),
+            _create_fuel_supply_chart(
+                df,
+                engine.config.gas_cutoff_m3_hr,
+                engine.config.gas_resume_m3_hr,
+            ),
             use_container_width=True,
             config=PLOTLY_CONFIG,
         )

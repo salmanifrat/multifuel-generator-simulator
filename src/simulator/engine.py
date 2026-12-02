@@ -140,6 +140,10 @@ class SimulationEngine:
 
         self.status: str = SimulationStatus.IDLE
         self._rng: np.random.Generator = np.random.default_rng(self.config.seed)
+        self._gas_switch_active: bool = (
+            self.config.gas_base_ratio * self.config.max_factory_gas_flow_m3_hr
+            >= self.config.gas_cutoff_m3_hr
+        )
         self.state: SystemState = self._initial_state()
         self.history: list[StepRecord] = []
 
@@ -190,6 +194,10 @@ class SimulationEngine:
         self.demand_model.reset()
         self.fuel_model.reset()
         self._triggered_event_indices.clear()
+        self._gas_switch_active = (
+            self.config.gas_base_ratio * self.config.max_factory_gas_flow_m3_hr
+            >= self.config.gas_cutoff_m3_hr
+        )
         self.state = self._initial_state()
         self.history.clear()
         self.status = SimulationStatus.IDLE
@@ -265,13 +273,33 @@ class SimulationEngine:
         demand_kw = self.demand_model.get_demand_kw(sim_hour, self._rng)
         avail = self.fuel_model.get_availability_snapshot(sim_hour, self._rng)
 
+        gas_flow_m3_hr = round(avail["gas_available_ratio"] * self.config.max_factory_gas_flow_m3_hr, 2)
+        hysteresis_warnings: list[str] = []
+        if self.config.gas_hysteresis_enabled:
+            if self._gas_switch_active and gas_flow_m3_hr < self.config.gas_cutoff_m3_hr:
+                self._gas_switch_active = False
+                hysteresis_warnings.append(
+                    f"Gas flow {gas_flow_m3_hr:.1f} < {self.config.gas_cutoff_m3_hr:.1f} m³/hr: switched OFF NG."
+                )
+            elif not self._gas_switch_active and gas_flow_m3_hr >= self.config.gas_resume_m3_hr:
+                self._gas_switch_active = True
+                hysteresis_warnings.append(
+                    f"Gas flow {gas_flow_m3_hr:.1f} >= {self.config.gas_resume_m3_hr:.1f} m³/hr: resumed NG."
+                )
+            effective_gas_ratio = avail["gas_available_ratio"] if self._gas_switch_active else 0.0
+        else:
+            self._gas_switch_active = avail["gas_available_ratio"] > 0.0
+            effective_gas_ratio = avail["gas_available_ratio"]
+
         self.state = SystemState(
             step_index=step_idx,
             sim_time_hours=sim_hour,
             day=day,
             hour_of_day=hour_of_day,
             demand_kw=demand_kw,
-            gas_available_ratio=avail["gas_available_ratio"],
+            gas_available_ratio=effective_gas_ratio,
+            gas_flow_m3_hr=gas_flow_m3_hr,
+            gas_switch_active=self._gas_switch_active,
             diesel_available=avail["diesel_available"],
             lpg_available=avail["lpg_available"],
             diesel_inventory_l=avail["diesel_inventory_l"],
@@ -285,7 +313,7 @@ class SimulationEngine:
             demand_kw=demand_kw,
             requested_mode=decision.mode,
             target_output_kw=decision.target_output_kw,
-            gas_available_ratio=avail["gas_available_ratio"],
+            gas_available_ratio=effective_gas_ratio,
             diesel_available=avail["diesel_available"],
             lpg_available=avail["lpg_available"],
             diesel_inventory_l=avail["diesel_inventory_l"],
@@ -294,7 +322,7 @@ class SimulationEngine:
         )
 
         depletion_warnings = self.fuel_model.consume(eval_res["diesel_l"], eval_res["lpg_kg"])
-        all_warnings = eval_res["warnings"] + depletion_warnings
+        all_warnings = hysteresis_warnings + eval_res["warnings"] + depletion_warnings
 
         self.state.generator_status = eval_res["generator_status"]
         self.state.last_mode = eval_res["mode"]
@@ -313,6 +341,8 @@ class SimulationEngine:
             generated_kw=eval_res["generated_kw"],
             unserved_kw=eval_res["unserved_kw"],
             gas_available_ratio=avail["gas_available_ratio"],
+            gas_flow_m3_hr=gas_flow_m3_hr,
+            gas_switch_active=self._gas_switch_active,
             diesel_available=avail["diesel_available"],
             lpg_available=avail["lpg_available"],
             diesel_inventory_l=self.fuel_model.diesel_inventory_l,

@@ -73,6 +73,12 @@ class SimulationConfig:
     gas_noise_amplitude: float = 0.0
     gas_outage_start_hour: int = 17
     gas_outage_end_hour: int = 22
+    max_factory_gas_flow_m3_hr: float = 80.0
+
+    # Hysteresis (deadband) switching thresholds for Natural Gas flow (m³/hr)
+    gas_hysteresis_enabled: bool = True
+    gas_cutoff_m3_hr: float = 5.0   # Switch OFF NG when flow drops below this
+    gas_resume_m3_hr: float = 7.0   # Switch ON NG only when flow recovers to >= this
 
     # Diesel and LPG availability & optional storage inventory
     diesel_available: bool = True
@@ -121,6 +127,12 @@ class SimulationConfig:
             raise ValueError("gas_base_ratio must be between 0.0 and 1.0.")
         if not (0.0 <= self.gas_noise_amplitude <= 0.5):
             raise ValueError("gas_noise_amplitude must be between 0.0 and 0.5.")
+        if self.max_factory_gas_flow_m3_hr <= 0:
+            raise ValueError("max_factory_gas_flow_m3_hr must be > 0.")
+        if self.gas_cutoff_m3_hr < 0:
+            raise ValueError("gas_cutoff_m3_hr must be >= 0.")
+        if self.gas_resume_m3_hr < self.gas_cutoff_m3_hr:
+            raise ValueError("gas_resume_m3_hr must be >= gas_cutoff_m3_hr.")
         if self.diesel_initial_inventory_l is not None and self.diesel_initial_inventory_l < 0:
             raise ValueError("diesel_initial_inventory_l must be >= 0 or None.")
         if self.lpg_initial_inventory_kg is not None and self.lpg_initial_inventory_kg < 0:

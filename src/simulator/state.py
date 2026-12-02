@@ -29,6 +29,8 @@ class SystemState:
     # Demand and supply at the current step
     demand_kw: float = 0.0
     gas_available_ratio: float = 1.0  # 0.0 = unavailable, 1.0 = full factory pressure
+    gas_flow_m3_hr: float = 80.0
+    gas_switch_active: bool = True
     diesel_available: bool = True
     lpg_available: bool = True
     diesel_inventory_l: float | None = None
@@ -60,6 +62,8 @@ class StepRecord:
     generated_kw: float
     unserved_kw: float
     gas_available_ratio: float
+    gas_flow_m3_hr: float
+    gas_switch_active: bool
     diesel_available: bool
     lpg_available: bool
     diesel_inventory_l: float | None

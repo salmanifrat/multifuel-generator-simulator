@@ -258,13 +258,41 @@ def test_baseline_vs_optimizer_comparison_and_persistence(tmp_path: Path, base_s
     assert len(reloaded_df) == len(df_opt)
 
 
-def test_all_eight_predefined_scenarios_run_cleanly(base_specs: dict) -> None:
+def test_all_predefined_scenarios_run_cleanly(base_specs: dict) -> None:
     scenarios = list_predefined_scenarios()
-    assert len(scenarios) == 8
+    assert len(scenarios) == 9
     for scen in scenarios:
         cfg = scen.apply_to_config(SimulationConfig(duration_hours=24, dt_minutes=60, seed=42))
         df = SimulationEngine(config=cfg, specs=base_specs).run()
         assert len(df) == 24
+
+
+def test_gas_hysteresis_deadband_5_to_7(base_specs: dict) -> None:
+    # max_factory_gas_flow_m3_hr = 80.0 -> ratios 0.125=10, 0.05=4, 0.075=6, 0.09375=7.5
+    cfg = SimulationConfig(
+        duration_hours=4,
+        dt_minutes=60,
+        gas_availability_mode="normal",
+        gas_base_ratio=0.125,  # 10.0 m3/hr initially
+        gas_hysteresis_enabled=True,
+        gas_cutoff_m3_hr=5.0,
+        gas_resume_m3_hr=7.0,
+    )
+    engine = SimulationEngine(config=cfg, specs=base_specs)
+    engine.start()
+
+    r0 = engine.step()  # 10.0 m3/hr -> NG ON
+    engine.fuel_model.set_gas_ratio(0.05)  # 4.0 m3/hr (< 5.0)
+    r1 = engine.step()  # -> NG OFF (switches to LPG)
+    engine.fuel_model.set_gas_ratio(0.075)  # 6.0 m3/hr (in 5..7 deadband)
+    r2 = engine.step()  # -> NG STAYS OFF!
+    engine.fuel_model.set_gas_ratio(0.09375)  # 7.5 m3/hr (>= 7.0)
+    r3 = engine.step()  # -> NG RESUMES ON!
+
+    assert r0 is not None and r0.gas_switch_active is True and r0.mode == MODE_DUAL_NG
+    assert r1 is not None and r1.gas_switch_active is False and r1.mode == MODE_DUAL_LPG
+    assert r2 is not None and r2.gas_switch_active is False and r2.mode == MODE_DUAL_LPG
+    assert r3 is not None and r3.gas_switch_active is True and r3.mode == MODE_DUAL_NG
 
 
 def test_diesel_only_scenario_a_controller(base_specs: dict) -> None:

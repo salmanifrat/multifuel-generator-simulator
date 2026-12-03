@@ -169,6 +169,7 @@ async def configure(request: Request) -> JSONResponse:
             "diesel_price_bdt",
             "ng_price_bdt",
             "lpg_price_bdt",
+            "max_gas_ratio_override",
         ):
             if k in body:
                 setattr(cfg, k, body[k])

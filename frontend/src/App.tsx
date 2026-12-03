@@ -147,6 +147,7 @@ export const App: React.FC = () => {
               <ScenariosControlsPage
                 scenarios={scenarios}
                 config={snapshot.config}
+                specs={snapshot.specs}
                 onApplyAndContinue={handleApplyAndContinue}
               />
             )}

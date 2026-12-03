@@ -5,6 +5,7 @@ import type { ScenarioItem, SimConfig } from "../types";
 interface Props {
   scenarios: ScenarioItem[];
   config: SimConfig;
+  specs: Record<string, any>;
   onApplyAndContinue: (payload: Record<string, unknown>) => Promise<void>;
 }
 
@@ -38,14 +39,24 @@ const CONTROLLERS = [
 export const ScenariosControlsPage: React.FC<Props> = ({
   scenarios,
   config,
+  specs,
   onApplyAndContinue,
 }) => {
+  const defaultPrices = specs.fuel_prices_bdt ?? {};
+  const defaultMaxGasPct = Math.round(Number(specs.dual_fuel_substitution?.max_gas_ratio ?? 0.7) * 100);
+
   const [selectedScenario, setSelectedScenario] = useState(config.scenario_name);
   const [selectedController, setSelectedController] = useState(config.controller_mode);
   const [durationHours, setDurationHours] = useState(config.duration_hours);
   const [dtMinutes, setDtMinutes] = useState(config.dt_minutes);
   const [cutoff, setCutoff] = useState(config.gas_cutoff_m3_hr);
   const [resume, setResume] = useState(config.gas_resume_m3_hr);
+  const [dieselPrice, setDieselPrice] = useState(config.diesel_price_bdt ?? Number(defaultPrices.diesel_per_liter ?? 135));
+  const [ngPrice, setNgPrice] = useState(config.ng_price_bdt ?? Number(defaultPrices.natural_gas_per_m3 ?? 42));
+  const [lpgPrice, setLpgPrice] = useState(config.lpg_price_bdt ?? Number(defaultPrices.lpg_per_kg ?? 171.68));
+  const [maxGasPct, setMaxGasPct] = useState(
+    config.max_gas_ratio_override != null ? Math.round(config.max_gas_ratio_override * 100) : defaultMaxGasPct
+  );
   const [demandMult, setDemandMult] = useState(config.demand_multiplier);
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [seed, setSeed] = useState(config.seed);
@@ -72,6 +83,10 @@ export const ScenariosControlsPage: React.FC<Props> = ({
         demand_multiplier: demandMult,
         gas_cutoff_m3_hr: cutoff,
         gas_resume_m3_hr: resume,
+        diesel_price_bdt: dieselPrice,
+        ng_price_bdt: ngPrice,
+        lpg_price_bdt: lpgPrice,
+        max_gas_ratio_override: maxGasPct / 100,
         seed,
         diesel_initial_inventory_l: dieselTank.trim() === "" ? null : Number(dieselTank),
         lpg_initial_inventory_kg: lpgTank.trim() === "" ? null : Number(lpgTank),
@@ -207,27 +222,48 @@ export const ScenariosControlsPage: React.FC<Props> = ({
             {showAdvanced ? "Hide Advanced Technical Parameters" : "Advanced Technical Parameters"}
           </button>
           {showAdvanced && (
-            <div className="grid-4" style={{ marginTop: 12, paddingTop: 12, borderTop: "1px solid var(--border)" }}>
-              <div>
-                <label style={{ fontSize: 12, color: "var(--text-secondary)" }}>Demand Multiplier</label>
-                <input type="number" className="input-field mono" value={demandMult} min={0.3} max={1.8} step={0.05} onChange={(e) => setDemandMult(Number(e.target.value))} />
-              </div>
-              <div>
-                <label style={{ fontSize: 12, color: "var(--text-secondary)" }}>Random Seed</label>
-                <input type="number" className="input-field mono" value={seed} min={0} onChange={(e) => setSeed(Number(e.target.value))} />
-              </div>
-              <div>
-                <label style={{ fontSize: 12, color: "var(--text-secondary)" }}>Diesel / LPG Tank (blank = ∞)</label>
-                <div style={{ display: "flex", gap: 6 }}>
-                  <input type="text" className="input-field mono" value={dieselTank} placeholder="Diesel L" onChange={(e) => setDieselTank(e.target.value)} />
-                  <input type="text" className="input-field mono" value={lpgTank} placeholder="LPG kg" onChange={(e) => setLpgTank(e.target.value)} />
+            <div style={{ marginTop: 12, paddingTop: 12, borderTop: "1px solid var(--border)", display: "flex", flexDirection: "column", gap: 12 }}>
+              <div className="grid-4">
+                <div>
+                  <label style={{ fontSize: 12, color: "var(--diesel)" }}>Diesel Price (BDT/L)</label>
+                  <input type="number" className="input-field mono" value={dieselPrice} min={0} step={0.5} onChange={(e) => setDieselPrice(Number(e.target.value))} />
+                </div>
+                <div>
+                  <label style={{ fontSize: 12, color: "var(--gas)" }}>Natural Gas Price (BDT/m³)</label>
+                  <input type="number" className="input-field mono" value={ngPrice} min={0} step={0.5} onChange={(e) => setNgPrice(Number(e.target.value))} />
+                </div>
+                <div>
+                  <label style={{ fontSize: 12, color: "var(--lpg)" }}>LPG Price (BDT/kg)</label>
+                  <input type="number" className="input-field mono" value={lpgPrice} min={0} step={0.5} onChange={(e) => setLpgPrice(Number(e.target.value))} />
+                </div>
+                <div>
+                  <label style={{ fontSize: 12, color: "var(--text-secondary)" }}>Max Gas Substitution (%)</label>
+                  <input type="number" className="input-field mono" value={maxGasPct} min={0} max={75} step={1} onChange={(e) => setMaxGasPct(Number(e.target.value))} />
                 </div>
               </div>
-              <div>
-                <label style={{ fontSize: 12, color: "var(--text-secondary)" }}>Switch Cost (BDT) / Min Hold</label>
-                <div style={{ display: "flex", gap: 6 }}>
-                  <input type="number" className="input-field mono" value={switchCost} min={0} onChange={(e) => setSwitchCost(Number(e.target.value))} />
-                  <input type="number" className="input-field mono" value={minHold} min={0} onChange={(e) => setMinHold(Number(e.target.value))} />
+
+              <div className="grid-4">
+                <div>
+                  <label style={{ fontSize: 12, color: "var(--text-secondary)" }}>Demand Multiplier</label>
+                  <input type="number" className="input-field mono" value={demandMult} min={0.3} max={1.8} step={0.05} onChange={(e) => setDemandMult(Number(e.target.value))} />
+                </div>
+                <div>
+                  <label style={{ fontSize: 12, color: "var(--text-secondary)" }}>Random Seed</label>
+                  <input type="number" className="input-field mono" value={seed} min={0} onChange={(e) => setSeed(Number(e.target.value))} />
+                </div>
+                <div>
+                  <label style={{ fontSize: 12, color: "var(--text-secondary)" }}>Diesel / LPG Tank (blank = ∞)</label>
+                  <div style={{ display: "flex", gap: 6 }}>
+                    <input type="text" className="input-field mono" value={dieselTank} placeholder="Diesel L" onChange={(e) => setDieselTank(e.target.value)} />
+                    <input type="text" className="input-field mono" value={lpgTank} placeholder="LPG kg" onChange={(e) => setLpgTank(e.target.value)} />
+                  </div>
+                </div>
+                <div>
+                  <label style={{ fontSize: 12, color: "var(--text-secondary)" }}>Switch Cost (BDT) / Min Hold</label>
+                  <div style={{ display: "flex", gap: 6 }}>
+                    <input type="number" className="input-field mono" value={switchCost} min={0} onChange={(e) => setSwitchCost(Number(e.target.value))} />
+                    <input type="number" className="input-field mono" value={minHold} min={0} onChange={(e) => setMinHold(Number(e.target.value))} />
+                  </div>
                 </div>
               </div>
             </div>

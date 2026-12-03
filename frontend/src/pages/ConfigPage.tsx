@@ -33,6 +33,9 @@ export const ConfigPage: React.FC<Props> = ({ config, specs, onApplyConfig }) =>
   const [switchCost, setSwitchCost] = useState(config.switching_cost_bdt);
   const [minHold, setMinHold] = useState(config.min_mode_hold_steps);
   const [horizon, setHorizon] = useState(config.lookahead_horizon_steps);
+  const [dieselPrice, setDieselPrice] = useState(config.diesel_price_bdt ?? Number(specs.fuel_prices_bdt?.diesel_per_liter ?? 135));
+  const [ngPrice, setNgPrice] = useState(config.ng_price_bdt ?? Number(specs.fuel_prices_bdt?.natural_gas_per_m3 ?? 42));
+  const [lpgPrice, setLpgPrice] = useState(config.lpg_price_bdt ?? Number(specs.fuel_prices_bdt?.lpg_per_kg ?? 171.68));
   const [savedMsg, setSavedMsg] = useState<string | null>(null);
 
   const handleSave = async () => {
@@ -43,6 +46,9 @@ export const ConfigPage: React.FC<Props> = ({ config, specs, onApplyConfig }) =>
       controller_mode: controllerMode,
       gas_cutoff_m3_hr: cutoff,
       gas_resume_m3_hr: resume,
+      diesel_price_bdt: dieselPrice,
+      ng_price_bdt: ngPrice,
+      lpg_price_bdt: lpgPrice,
       diesel_initial_inventory_l: dieselTank.trim() === "" ? null : Number(dieselTank),
       lpg_initial_inventory_kg: lpgTank.trim() === "" ? null : Number(lpgTank),
       switching_cost_bdt: switchCost,
@@ -124,6 +130,17 @@ export const ConfigPage: React.FC<Props> = ({ config, specs, onApplyConfig }) =>
               <div style={{ display: "flex", gap: 6 }}>
                 <input type="number" className="input-field" value={minHold} min={0} onChange={(e) => setMinHold(Number(e.target.value))} />
                 <input type="number" className="input-field" value={horizon} min={1} max={24} onChange={(e) => setHorizon(Number(e.target.value))} />
+              </div>
+            </div>
+            <div>
+              <label style={{ fontSize: 11.5, color: "var(--diesel)" }}>Diesel Price (BDT/L)</label>
+              <input type="number" className="input-field mono" value={dieselPrice} min={0} step={0.5} onChange={(e) => setDieselPrice(Number(e.target.value))} />
+            </div>
+            <div>
+              <label style={{ fontSize: 11.5, color: "var(--gas)" }}>NG Price (BDT/m³) / LPG (BDT/kg)</label>
+              <div style={{ display: "flex", gap: 6 }}>
+                <input type="number" className="input-field mono" value={ngPrice} min={0} step={0.5} onChange={(e) => setNgPrice(Number(e.target.value))} />
+                <input type="number" className="input-field mono" value={lpgPrice} min={0} step={0.5} onChange={(e) => setLpgPrice(Number(e.target.value))} />
               </div>
             </div>
           </div>

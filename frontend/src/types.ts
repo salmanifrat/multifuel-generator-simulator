@@ -108,6 +108,7 @@ export interface SimConfig {
   diesel_price_bdt: number | null;
   ng_price_bdt: number | null;
   lpg_price_bdt: number | null;
+  max_gas_ratio_override?: number | null;
 }
 
 export interface EventLogEntry {

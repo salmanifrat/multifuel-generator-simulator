@@ -2,13 +2,7 @@ export type SimStatus = "idle" | "running" | "paused" | "completed";
 
 export type ComponentId = "generator" | "gas" | "diesel" | "lpg" | "factory" | null;
 
-export type PageId =
-  | "overview"
-  | "twin"
-  | "scenarios"
-  | "comparison"
-  | "analytics"
-  | "config";
+export type PageId = "overview" | "live" | "scenarios" | "results";
 
 export interface SystemState {
   step_index: number;

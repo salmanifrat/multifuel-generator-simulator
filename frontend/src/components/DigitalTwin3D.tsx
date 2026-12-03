@@ -11,6 +11,7 @@ interface Props {
   selectedComponent: ComponentId;
   onSelectComponent: (id: ComponentId) => void;
   reduceAnimations: boolean;
+  height?: number | string;
 }
 
 function hasWebGL(): boolean {
@@ -297,9 +298,14 @@ const SceneContent: React.FC<Props> = ({
         </Html>
       </group>
 
-      {/* 5. ELECTRICAL TRANSMISSION (Generator -> Factory) */}
+      {/* 5. ELECTRICAL TRANSMISSION & SWITCHGEAR (Generator -> Factory) */}
       <group>
         <PipeSegment start={[1.6, 1.0, 0]} end={[4.4, 1.0, 0]} color="#2b5580" radius={0.07} />
+        {/* Factory Switchgear Cabinet */}
+        <mesh position={[4.15, 0.7, 0.55]} castShadow>
+          <boxGeometry args={[0.55, 1.4, 0.55]} />
+          <meshStandardMaterial color="#1f3142" metalness={0.5} roughness={0.4} />
+        </mesh>
         <FlowParticles
           points={[[1.6, 1.0, 0], [3.0, 1.0, 0], [4.4, 1.0, 0]]}
           color="#4DA3FF"
@@ -406,6 +412,7 @@ const Fallback2DView: React.FC<Props> = ({
 
 export const DigitalTwin3D: React.FC<Props> = (props) => {
   const [webglOk, setWebglOk] = useState(true);
+  const height = props.height ?? 520;
 
   useEffect(() => {
     setWebglOk(hasWebGL());
@@ -416,12 +423,12 @@ export const DigitalTwin3D: React.FC<Props> = (props) => {
   }
 
   return (
-    <div style={{ width: "100%", height: 440, borderRadius: 10, overflow: "hidden", border: "1px solid #263746", position: "relative" }}>
+    <div style={{ width: "100%", height, borderRadius: 10, overflow: "hidden", border: "1px solid #263746", position: "relative" }}>
       <Canvas shadows camera={{ position: [0, 7.5, 11.5], fov: 44 }}>
         <SceneContent {...props} />
       </Canvas>
-      <div style={{ position: "absolute", bottom: 10, left: 12, background: "rgba(11,17,24,0.8)", border: "1px solid #263746", borderRadius: 6, padding: "4px 9px", fontSize: 11, color: "#94A3B3" }}>
-        Drag to orbit · Scroll to zoom · Click any equipment to inspect
+      <div style={{ position: "absolute", bottom: 10, left: 12, background: "rgba(11,17,24,0.85)", border: "1px solid #263746", borderRadius: 6, padding: "5px 10px", fontSize: 11.5, color: "#94A3B3" }}>
+        Drag to orbit · Scroll to zoom · Click equipment to inspect
       </div>
     </div>
   );

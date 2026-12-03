@@ -1,13 +1,5 @@
 import React, { useEffect, useState } from "react";
-import {
-  Activity,
-  BarChart3,
-  BookOpen,
-  Cpu,
-  Home,
-  Scale,
-  Settings,
-} from "lucide-react";
+import { Activity, BarChart3, Cpu, Home, Settings, Sliders, X } from "lucide-react";
 import {
   fetchScenarios,
   fetchState,
@@ -17,21 +9,18 @@ import {
   postControl,
   postIntervene,
 } from "./api";
-import { AnalyticsPage } from "./pages/AnalyticsPage";
-import { ComparisonPage } from "./pages/ComparisonPage";
 import { ConfigPage } from "./pages/ConfigPage";
 import { LiveTwinPage } from "./pages/LiveTwinPage";
 import { OverviewPage } from "./pages/OverviewPage";
-import { ScenariosPage } from "./pages/ScenariosPage";
+import { ResultsComparisonPage } from "./pages/ResultsComparisonPage";
+import { ScenariosControlsPage } from "./pages/ScenariosControlsPage";
 import type { ComparisonItem, PageId, ScenarioItem, SimSnapshot } from "./types";
 
 const NAV_ITEMS: Array<{ id: PageId; label: string; icon: React.ReactNode }> = [
   { id: "overview", label: "Overview", icon: <Home size={16} /> },
-  { id: "twin", label: "Live Digital Twin", icon: <Cpu size={16} /> },
-  { id: "scenarios", label: "Scenario Library", icon: <BookOpen size={16} /> },
-  { id: "comparison", label: "Controller Comparison", icon: <Scale size={16} /> },
-  { id: "analytics", label: "Analytics & Reports", icon: <BarChart3 size={16} /> },
-  { id: "config", label: "System Configuration", icon: <Settings size={16} /> },
+  { id: "live", label: "Live Simulation", icon: <Cpu size={16} /> },
+  { id: "scenarios", label: "Scenarios & Controls", icon: <Sliders size={16} /> },
+  { id: "results", label: "Results & Comparison", icon: <BarChart3 size={16} /> },
 ];
 
 export const App: React.FC = () => {
@@ -39,6 +28,7 @@ export const App: React.FC = () => {
   const [snapshot, setSnapshot] = useState<SimSnapshot | null>(null);
   const [scenarios, setScenarios] = useState<ScenarioItem[]>([]);
   const [comparison, setComparison] = useState<ComparisonItem[] | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -74,13 +64,14 @@ export const App: React.FC = () => {
     setSnapshot(next);
   };
 
-  const handleLaunchScenario = async (scenarioKey: string, recommendedController: string) => {
-    await handleConfigure({
-      scenario_name: scenarioKey,
-      controller_mode: recommendedController,
-      apply_scenario: true,
-    });
-    setPage("twin");
+  const handleApplyAndLaunch = async (payload: Record<string, unknown>) => {
+    await handleConfigure(payload);
+    setPage("live");
+  };
+
+  const handleStartFromOverview = async () => {
+    setPage("live");
+    await handleControl("start");
   };
 
   const handleRunCompare = async () => {
@@ -88,18 +79,14 @@ export const App: React.FC = () => {
     setComparison(res);
   };
 
-  const handleStartAndOpenTwin = async () => {
-    setPage("twin");
-    await handleControl("start");
-  };
-
   return (
     <div className="app-shell">
       <aside className="sidebar">
         <div className="brand-box">
-          <div className="brand-title">INDUSTRIAL DIGITAL TWIN</div>
-          <div className="brand-sub">Gas-to-Electricity Simulator</div>
+          <div className="brand-title">DIGITAL TWIN COMMAND</div>
+          <div className="brand-sub">Multifuel Generator Simulator</div>
         </div>
+
         <nav style={{ flex: 1 }}>
           {NAV_ITEMS.map((item) => (
             <button
@@ -112,27 +99,36 @@ export const App: React.FC = () => {
             </button>
           ))}
         </nav>
-        {snapshot && (
-          <div className="panel-elevated" style={{ fontSize: 11.5, color: "var(--text-secondary)" }}>
-            <div style={{ display: "flex", alignItems: "center", gap: 6, color: "var(--text-primary)", fontWeight: 600 }}>
-              <Activity size={13} color="#39C98A" /> {snapshot.status.toUpperCase()}
+
+        <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+          {snapshot && (
+            <div className="panel-elevated" style={{ fontSize: 12, color: "var(--text-secondary)" }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 6, color: "var(--text-primary)", fontWeight: 600 }}>
+                <Activity size={13} color="#36C98F" /> {snapshot.status.toUpperCase()}
+              </div>
+              <div style={{ marginTop: 4 }}>{snapshot.config.scenario_name}</div>
+              <div className="mono" style={{ fontSize: 11, marginTop: 2 }}>
+                Step {snapshot.state.step_index}/{snapshot.total_steps}
+              </div>
             </div>
-            <div style={{ marginTop: 4 }}>Scenario: {snapshot.config.scenario_name}</div>
-            <div>Controller: {snapshot.config.controller_mode}</div>
-          </div>
-        )}
+          )}
+
+          <button className="btn" style={{ width: "100%", justifyContent: "flex-start" }} onClick={() => setSettingsOpen(true)}>
+            <Settings size={15} /> System Specs & Glossary
+          </button>
+        </div>
       </aside>
 
       <div className="main-area">
         <header className="topbar">
-          <div style={{ fontWeight: 600, fontSize: 14 }}>
+          <div style={{ fontWeight: 600, fontSize: 14.5 }}>
             {NAV_ITEMS.find((n) => n.id === page)?.label}
           </div>
           {snapshot && (
-            <div style={{ display: "flex", gap: 10, fontSize: 12, color: "var(--text-secondary)" }}>
-              <span>Plant: <b>Caterpillar C15 (400 kW)</b></span>
+            <div style={{ display: "flex", alignItems: "center", gap: 12, fontSize: 12.5, color: "var(--text-secondary)" }}>
+              <span>Caterpillar C15 (<span className="mono">400 kW</span>)</span>
               <span>·</span>
-              <span>Mode: <b>{snapshot.state.last_mode ?? "Standby"}</b></span>
+              <span>Mode: <b style={{ color: "var(--text-primary)" }}>{snapshot.state.last_mode ?? "Standby"}</b></span>
             </div>
           )}
         </header>
@@ -146,46 +142,57 @@ export const App: React.FC = () => {
             <div className="panel">Connecting to Python simulation engine...</div>
           ) : (
             <>
-              <div style={{ display: page === "twin" ? "block" : "none" }}>
+              <div style={{ display: page === "overview" ? "block" : "none" }}>
+                <OverviewPage
+                  snapshot={snapshot}
+                  onNavigate={setPage}
+                  onStartSimulation={handleStartFromOverview}
+                />
+              </div>
+              <div style={{ display: page === "live" ? "block" : "none" }}>
                 <LiveTwinPage
                   snapshot={snapshot}
                   onControl={handleControl}
                   onIntervene={handleIntervene}
                 />
               </div>
-              {page === "overview" && (
-                <OverviewPage
-                  snapshot={snapshot}
-                  onNavigate={setPage}
-                  onStartAndOpenTwin={handleStartAndOpenTwin}
-                />
-              )}
               {page === "scenarios" && (
-                <ScenariosPage
+                <ScenariosControlsPage
                   scenarios={scenarios}
-                  activeScenario={snapshot.config.scenario_name}
-                  onLaunchScenario={handleLaunchScenario}
+                  config={snapshot.config}
+                  onApplyAndLaunch={handleApplyAndLaunch}
                 />
               )}
-              {page === "comparison" && (
-                <ComparisonPage
-                  config={snapshot.config}
+              {page === "results" && (
+                <ResultsComparisonPage
+                  snapshot={snapshot}
                   comparison={comparison}
                   onRunCompare={handleRunCompare}
-                />
-              )}
-              {page === "analytics" && <AnalyticsPage snapshot={snapshot} />}
-              {page === "config" && (
-                <ConfigPage
-                  config={snapshot.config}
-                  specs={snapshot.specs}
-                  onApplyConfig={handleConfigure}
                 />
               )}
             </>
           )}
         </main>
       </div>
+
+      {/* Secondary Settings, Specs & Glossary Drawer */}
+      {settingsOpen && snapshot && (
+        <div className="drawer-backdrop" onClick={() => setSettingsOpen(false)}>
+          <div className="drawer-panel" onClick={(e) => e.stopPropagation()}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 14 }}>
+              <div style={{ fontWeight: 700, fontSize: 16 }}>System Specs, Settings & Glossary</div>
+              <button className="btn" onClick={() => setSettingsOpen(false)}>
+                <X size={14} /> Close
+              </button>
+            </div>
+            <ConfigPage
+              config={snapshot.config}
+              specs={snapshot.specs}
+              onApplyConfig={handleConfigure}
+            />
+          </div>
+        </div>
+      )}
     </div>
   );
 };

@@ -2,7 +2,8 @@ export type SimStatus = "idle" | "running" | "paused" | "completed";
 
 export type ComponentId = "generator" | "gas" | "diesel" | "lpg" | "factory" | null;
 
-export type PageId = "overview" | "live" | "scenarios" | "results";
+export type StageId = "configure" | "simulate" | "results";
+export type PageId = StageId;
 
 export interface SystemState {
   step_index: number;
@@ -121,12 +122,27 @@ export interface SimSnapshot {
   status: SimStatus;
   speed_sec: number;
   total_steps: number;
+  started_at?: string | null;
+  completed_at?: string | null;
   state: SystemState;
   latest_record: StepRecord | null;
   metrics: SimMetrics;
   config: SimConfig;
   specs: Record<string, any>;
   event_log: EventLogEntry[];
+  history: StepRecord[];
+}
+
+export interface SavedRunItem {
+  run_id: string;
+  name: string;
+  scenario_name: string;
+  controller_mode: string;
+  started_at: string | null;
+  completed_at: string | null;
+  saved_at: string;
+  metrics: SimMetrics;
+  config: SimConfig;
   history: StepRecord[];
 }
 

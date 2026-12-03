@@ -1,5 +1,5 @@
-import React from "react";
-import { X } from "lucide-react";
+import React, { useState } from "react";
+import { ChevronDown, ChevronUp, X } from "lucide-react";
 import type { ComponentId, SimConfig, SimMetrics, StepRecord, SystemState } from "../types";
 
 interface InstrumentsProps {
@@ -17,6 +17,7 @@ export const CompactInstrumentationRail: React.FC<InstrumentsProps> = ({
   config,
   ratedPowerKw,
 }) => {
+  const [showSecondary, setShowSecondary] = useState(false);
   const loadPct = ratedPowerKw > 0 ? Math.min(100, (state.last_output_kw / ratedPowerKw) * 100) : 0;
   const loadColor =
     loadPct > 92
@@ -122,20 +123,40 @@ export const CompactInstrumentationRail: React.FC<InstrumentsProps> = ({
         </div>
       </div>
 
-      {/* Cost & Emissions */}
+      {/* Operating Cost & Expandable Secondary Details */}
       <div className="panel">
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline" }}>
           <span style={{ fontSize: 11, color: "var(--text-secondary)", textTransform: "uppercase", letterSpacing: "0.04em" }}>
-            Accumulated Cost
+            Operating Cost
           </span>
           <span className="mono" style={{ fontSize: 17, fontWeight: 700 }}>
             {metrics.total_operating_cost_bdt.toLocaleString(undefined, { maximumFractionDigits: 0 })} BDT
           </span>
         </div>
-        <div className="mono" style={{ fontSize: 11.5, color: "var(--text-secondary)", marginTop: 6, display: "flex", justifyContent: "space-between" }}>
-          <span>{metrics.cost_per_kwh_bdt.toFixed(2)} BDT/kWh</span>
-          <span>{metrics.total_co2_kg.toFixed(0)} kg CO₂</span>
-        </div>
+        <button
+          className="btn"
+          style={{ width: "100%", height: 28, marginTop: 10, fontSize: 12 }}
+          onClick={() => setShowSecondary((v) => !v)}
+        >
+          {showSecondary ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+          {showSecondary ? "Hide Technical Details" : "Technical Details"}
+        </button>
+        {showSecondary && (
+          <div className="mono" style={{ fontSize: 11.5, color: "var(--text-secondary)", marginTop: 10, paddingTop: 8, borderTop: "1px solid var(--border)", display: "flex", flexDirection: "column", gap: 4 }}>
+            <div style={{ display: "flex", justifyContent: "space-between" }}>
+              <span>Unit Cost:</span><span>{metrics.cost_per_kwh_bdt.toFixed(2)} BDT/kWh</span>
+            </div>
+            <div style={{ display: "flex", justifyContent: "space-between" }}>
+              <span>Total CO₂:</span><span>{metrics.total_co2_kg.toFixed(1)} kg</span>
+            </div>
+            <div style={{ display: "flex", justifyContent: "space-between" }}>
+              <span>Min Stable Load:</span><span>{(config.min_stable_load_ratio * 100).toFixed(0)}%</span>
+            </div>
+            <div style={{ display: "flex", justifyContent: "space-between" }}>
+              <span>Mode Hold:</span><span>{state.mode_hold_steps} steps</span>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

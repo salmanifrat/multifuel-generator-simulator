@@ -7,8 +7,10 @@ Preserves `SimulationEngine` and `src/optimizer.py` as the sole source of truth.
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime, timezone
 import json
 from pathlib import Path
+import re
 from typing import Any
 
 from starlette.applications import Starlette
@@ -55,19 +57,31 @@ class SimulationSessionManager:
         self.speed_sec: float = 0.5
         self.clients: set[WebSocket] = set()
         self._ticker_task: asyncio.Task[Any] | None = None
+        self.started_at: str | None = None
+        self.completed_at: str | None = None
+        self.runs_dir = Path(__file__).resolve().parent.parent.parent / "runs"
+
+    def _update_timestamps(self) -> None:
+        if self.engine.state.step_index > 0 and self.started_at is None:
+            self.started_at = datetime.now(timezone.utc).isoformat()
+        if self.engine.status == SimulationStatus.COMPLETED and self.completed_at is None:
+            self.completed_at = datetime.now(timezone.utc).isoformat()
 
     def snapshot(self) -> dict[str, Any]:
+        self._update_timestamps()
         latest = self.engine.history[-1].to_dict() if self.engine.history else None
         return {
             "status": self.engine.status,
             "speed_sec": self.speed_sec,
             "total_steps": self.engine.config.total_steps,
+            "started_at": self.started_at,
+            "completed_at": self.completed_at,
             "state": self.engine.state.to_dict(),
             "latest_record": latest,
             "metrics": self.engine.get_metrics(),
             "config": self.engine.config.to_dict(),
             "specs": self.engine.effective_specs,
-            "event_log": list(reversed(self.engine.event_log[-50:])),
+            "event_log": list(reversed(self.engine.event_log[-100:])),
             "history": [r.to_dict() for r in self.engine.history],
         }
 
@@ -163,6 +177,8 @@ async def configure(request: Request) -> JSONResponse:
         cfg = SimulationConfig.from_dict(base_dict)
 
     manager.engine = SimulationEngine(config=cfg, specs=manager.base_specs)
+    manager.started_at = None
+    manager.completed_at = None
     await manager.broadcast()
     return JSONResponse(manager.snapshot())
 
@@ -171,6 +187,8 @@ async def control(request: Request) -> JSONResponse:
     body = await request.json()
     action = body.get("action")
     if action == "start":
+        if manager.started_at is None:
+            manager.started_at = datetime.now(timezone.utc).isoformat()
         manager.engine.start()
         manager.ensure_ticker()
     elif action == "pause":
@@ -179,15 +197,22 @@ async def control(request: Request) -> JSONResponse:
         manager.engine.resume()
         manager.ensure_ticker()
     elif action == "step":
+        if manager.started_at is None:
+            manager.started_at = datetime.now(timezone.utc).isoformat()
         if manager.engine.status == SimulationStatus.PAUSED:
             manager.engine.resume()
         manager.engine.step()
         if manager.engine.status == SimulationStatus.RUNNING:
             manager.engine.pause()
     elif action == "run_all":
+        if manager.started_at is None:
+            manager.started_at = datetime.now(timezone.utc).isoformat()
         manager.engine.run()
+        manager.completed_at = datetime.now(timezone.utc).isoformat()
     elif action == "reset":
         manager.engine.reset()
+        manager.started_at = None
+        manager.completed_at = None
     elif action == "set_speed":
         manager.speed_sec = float(body.get("speed_sec", 0.5))
     else:
@@ -283,6 +308,64 @@ async def ws_sim(websocket: WebSocket) -> None:
         manager.clients.discard(websocket)
 
 
+async def list_saved_runs(_request: Request) -> JSONResponse:
+    manager.runs_dir.mkdir(parents=True, exist_ok=True)
+    items = []
+    for path in sorted(manager.runs_dir.glob("*.json"), reverse=True):
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            items.append(
+                {
+                    "run_id": data["run_id"],
+                    "name": data["name"],
+                    "scenario_name": data["config"]["scenario_name"],
+                    "controller_mode": data["config"]["controller_mode"],
+                    "started_at": data.get("started_at"),
+                    "completed_at": data.get("completed_at"),
+                    "saved_at": data.get("saved_at"),
+                    "metrics": data["metrics"],
+                    "config": data["config"],
+                    "history": data.get("history", []),
+                }
+            )
+        except Exception:
+            continue
+    return JSONResponse({"runs": items})
+
+
+async def save_run(request: Request) -> JSONResponse:
+    body = await request.json()
+    raw_name = str(body.get("name", "")).strip() or f"{manager.engine.config.scenario_name}_{manager.engine.config.controller_mode}"
+    safe_slug = re.sub(r"[^a-zA-Z0-9_-]+", "_", raw_name).strip("_") or "run"
+    ts = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    run_id = f"{ts}_{safe_slug}"
+
+    manager.runs_dir.mkdir(parents=True, exist_ok=True)
+    snap = manager.snapshot()
+    payload = {
+        "run_id": run_id,
+        "name": raw_name,
+        "saved_at": datetime.now(timezone.utc).isoformat(),
+        "started_at": snap["started_at"],
+        "completed_at": snap["completed_at"],
+        "config": snap["config"],
+        "metrics": snap["metrics"],
+        "history": snap["history"],
+        "event_log": snap["event_log"],
+    }
+    target = manager.runs_dir / f"{run_id}.json"
+    target.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    return JSONResponse({"run": payload}, status_code=201)
+
+
+async def delete_saved_run(request: Request) -> JSONResponse:
+    run_id = request.path_params["run_id"]
+    target = manager.runs_dir / f"{run_id}.json"
+    if target.exists():
+        target.unlink()
+    return JSONResponse({"deleted": run_id})
+
+
 routes: list[Any] = [
     Route("/api/health", health, methods=["GET"]),
     Route("/api/state", get_state, methods=["GET"]),
@@ -291,6 +374,9 @@ routes: list[Any] = [
     Route("/api/control", control, methods=["POST"]),
     Route("/api/intervene", intervene, methods=["POST"]),
     Route("/api/compare", compare, methods=["POST"]),
+    Route("/api/runs", list_saved_runs, methods=["GET"]),
+    Route("/api/runs", save_run, methods=["POST"]),
+    Route("/api/runs/{run_id}", delete_saved_run, methods=["DELETE"]),
     Route("/api/export/csv", export_csv, methods=["GET"]),
     WebSocketRoute("/ws/sim", ws_sim),
 ]

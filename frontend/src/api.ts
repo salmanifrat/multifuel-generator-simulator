@@ -1,4 +1,4 @@
-import type { ComparisonItem, ScenarioItem, SimSnapshot } from "./types";
+import type { ComparisonItem, SavedRunItem, ScenarioItem, SimSnapshot } from "./types";
 
 const API_BASE = "";
 
@@ -56,6 +56,29 @@ export async function postCompare(): Promise<ComparisonItem[]> {
   if (!res.ok) throw new Error("Controller comparison failed");
   const data = await res.json();
   return data.comparison;
+}
+
+export async function fetchSavedRuns(): Promise<SavedRunItem[]> {
+  const res = await fetch(`${API_BASE}/api/runs`);
+  if (!res.ok) throw new Error("Failed to load saved runs");
+  const data = await res.json();
+  return data.runs;
+}
+
+export async function postSaveRun(name: string): Promise<SavedRunItem> {
+  const res = await fetch(`${API_BASE}/api/runs`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ name }),
+  });
+  if (!res.ok) throw new Error("Failed to save run");
+  const data = await res.json();
+  return data.run;
+}
+
+export async function deleteSavedRun(runId: string): Promise<void> {
+  const res = await fetch(`${API_BASE}/api/runs/${encodeURIComponent(runId)}`, { method: "DELETE" });
+  if (!res.ok) throw new Error("Failed to delete run");
 }
 
 export function openWsStream(onMessage: (snap: SimSnapshot) => void): WebSocket {

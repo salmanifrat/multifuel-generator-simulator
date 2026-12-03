@@ -1,6 +1,8 @@
 import React, { useEffect, useState } from "react";
-import { Activity, BarChart3, Cpu, Home, Settings, Sliders, X } from "lucide-react";
+import { Archive, BookOpen, CheckCircle2, Cpu, FileBarChart2, Sliders, Trash2, X } from "lucide-react";
 import {
+  deleteSavedRun,
+  fetchSavedRuns,
   fetchScenarios,
   fetchState,
   openWsStream,
@@ -8,35 +10,37 @@ import {
   postConfigure,
   postControl,
   postIntervene,
+  postSaveRun,
 } from "./api";
 import { ConfigPage } from "./pages/ConfigPage";
 import { LiveTwinPage } from "./pages/LiveTwinPage";
-import { OverviewPage } from "./pages/OverviewPage";
 import { ResultsComparisonPage } from "./pages/ResultsComparisonPage";
 import { ScenariosControlsPage } from "./pages/ScenariosControlsPage";
-import type { ComparisonItem, PageId, ScenarioItem, SimSnapshot } from "./types";
+import type { ComparisonItem, SavedRunItem, ScenarioItem, SimSnapshot, StageId } from "./types";
 
-const NAV_ITEMS: Array<{ id: PageId; label: string; icon: React.ReactNode }> = [
-  { id: "overview", label: "Overview", icon: <Home size={16} /> },
-  { id: "live", label: "Live Simulation", icon: <Cpu size={16} /> },
-  { id: "scenarios", label: "Scenarios & Controls", icon: <Sliders size={16} /> },
-  { id: "results", label: "Results & Comparison", icon: <BarChart3 size={16} /> },
+const STAGES: Array<{ id: StageId; step: number; label: string; icon: React.ReactNode }> = [
+  { id: "configure", step: 1, label: "1. Configure", icon: <Sliders size={15} /> },
+  { id: "simulate", step: 2, label: "2. Simulate", icon: <Cpu size={15} /> },
+  { id: "results", step: 3, label: "3. Review Results", icon: <FileBarChart2 size={15} /> },
 ];
 
 export const App: React.FC = () => {
-  const [page, setPage] = useState<PageId>("overview");
+  const [stage, setStage] = useState<StageId>("configure");
   const [snapshot, setSnapshot] = useState<SimSnapshot | null>(null);
   const [scenarios, setScenarios] = useState<ScenarioItem[]>([]);
   const [comparison, setComparison] = useState<ComparisonItem[] | null>(null);
+  const [savedRuns, setSavedRuns] = useState<SavedRunItem[]>([]);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [runsOpen, setRunsOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     let ws: WebSocket | null = null;
-    Promise.all([fetchState(), fetchScenarios()])
-      .then(([snap, scens]) => {
+    Promise.all([fetchState(), fetchScenarios(), fetchSavedRuns()])
+      .then(([snap, scens, runs]) => {
         setSnapshot(snap);
         setScenarios(scens);
+        setSavedRuns(runs);
         ws = openWsStream((nextSnap) => setSnapshot(nextSnap));
       })
       .catch((err) => setError(String(err)));
@@ -64,14 +68,9 @@ export const App: React.FC = () => {
     setSnapshot(next);
   };
 
-  const handleApplyAndLaunch = async (payload: Record<string, unknown>) => {
+  const handleApplyAndContinue = async (payload: Record<string, unknown>) => {
     await handleConfigure(payload);
-    setPage("live");
-  };
-
-  const handleStartFromOverview = async () => {
-    setPage("live");
-    await handleControl("start");
+    setStage("simulate");
   };
 
   const handleRunCompare = async () => {
@@ -79,117 +78,150 @@ export const App: React.FC = () => {
     setComparison(res);
   };
 
+  const handleSaveRun = async (name: string) => {
+    await postSaveRun(name);
+    const runs = await fetchSavedRuns();
+    setSavedRuns(runs);
+  };
+
+  const handleDeleteRun = async (runId: string) => {
+    await deleteSavedRun(runId);
+    setSavedRuns((prev) => prev.filter((r) => r.run_id !== runId));
+  };
+
   return (
-    <div className="app-shell">
-      <aside className="sidebar">
-        <div className="brand-box">
-          <div className="brand-title">DIGITAL TWIN COMMAND</div>
-          <div className="brand-sub">Multifuel Generator Simulator</div>
+    <div className="app-shell" style={{ flexDirection: "column" }}>
+      {/* Persistent 3-Stage Top Command Header */}
+      <header className="topbar" style={{ height: 62, padding: "0 24px" }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
+          <div>
+            <div className="brand-title" style={{ fontSize: 14 }}>MULTIFUEL GENERATOR DIGITAL TWIN</div>
+            <div className="brand-sub" style={{ marginTop: 1 }}>Caterpillar C15 (400 kW) · RMG Industrial Simulator</div>
+          </div>
         </div>
 
-        <nav style={{ flex: 1 }}>
-          {NAV_ITEMS.map((item) => (
-            <button
-              key={item.id}
-              className={`nav-item ${page === item.id ? "active" : ""}`}
-              onClick={() => setPage(item.id)}
-            >
-              {item.icon}
-              <span>{item.label}</span>
-            </button>
-          ))}
+        {/* 3-Stage Stepper */}
+        <nav style={{ display: "flex", alignItems: "center", gap: 8 }}>
+          {STAGES.map((s, idx) => {
+            const active = stage === s.id;
+            return (
+              <React.Fragment key={s.id}>
+                <button
+                  className={`btn ${active ? "btn-primary" : ""}`}
+                  style={{ height: 36, padding: "0 14px", fontWeight: active ? 600 : 500 }}
+                  onClick={() => setStage(s.id)}
+                >
+                  {s.icon}
+                  <span>{s.label}</span>
+                </button>
+                {idx < STAGES.length - 1 && (
+                  <span style={{ color: "var(--text-secondary)", fontSize: 12 }}>→</span>
+                )}
+              </React.Fragment>
+            );
+          })}
         </nav>
 
-        <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-          {snapshot && (
-            <div className="panel-elevated" style={{ fontSize: 12, color: "var(--text-secondary)" }}>
-              <div style={{ display: "flex", alignItems: "center", gap: 6, color: "var(--text-primary)", fontWeight: 600 }}>
-                <Activity size={13} color="#36C98F" /> {snapshot.status.toUpperCase()}
-              </div>
-              <div style={{ marginTop: 4 }}>{snapshot.config.scenario_name}</div>
-              <div className="mono" style={{ fontSize: 11, marginTop: 2 }}>
-                Step {snapshot.state.step_index}/{snapshot.total_steps}
-              </div>
-            </div>
-          )}
-
-          <button className="btn" style={{ width: "100%", justifyContent: "flex-start" }} onClick={() => setSettingsOpen(true)}>
-            <Settings size={15} /> System Specs & Glossary
+        {/* Secondary Features (Uncluttered) */}
+        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+          <button className="btn" onClick={() => setRunsOpen(true)}>
+            <Archive size={14} /> Saved Runs ({savedRuns.length})
+          </button>
+          <button className="btn" onClick={() => setSettingsOpen(true)}>
+            <BookOpen size={14} /> Specs & Glossary
           </button>
         </div>
-      </aside>
+      </header>
 
-      <div className="main-area">
-        <header className="topbar">
-          <div style={{ fontWeight: 600, fontSize: 14.5 }}>
-            {NAV_ITEMS.find((n) => n.id === page)?.label}
+      {/* Main Content */}
+      <main className="content">
+        {error ? (
+          <div className="panel" style={{ borderColor: "var(--critical)" }}>
+            <b>Backend Disconnected:</b> {error}. Ensure Uvicorn is running on port 8000.
           </div>
-          {snapshot && (
-            <div style={{ display: "flex", alignItems: "center", gap: 12, fontSize: 12.5, color: "var(--text-secondary)" }}>
-              <span>Caterpillar C15 (<span className="mono">400 kW</span>)</span>
-              <span>·</span>
-              <span>Mode: <b style={{ color: "var(--text-primary)" }}>{snapshot.state.last_mode ?? "Standby"}</b></span>
-            </div>
-          )}
-        </header>
+        ) : !snapshot ? (
+          <div className="panel">Connecting to Python simulation engine...</div>
+        ) : (
+          <>
+            {stage === "configure" && (
+              <ScenariosControlsPage
+                scenarios={scenarios}
+                config={snapshot.config}
+                onApplyAndContinue={handleApplyAndContinue}
+              />
+            )}
 
-        <main className="content">
-          {error ? (
-            <div className="panel" style={{ borderColor: "var(--critical)" }}>
-              Failed to connect to Python simulation backend: {error}
+            {/* Keep 3D Twin mounted across stage switches so WebGL & camera persist */}
+            <div style={{ display: stage === "simulate" ? "block" : "none" }}>
+              <LiveTwinPage
+                snapshot={snapshot}
+                onControl={handleControl}
+                onIntervene={handleIntervene}
+              />
             </div>
-          ) : !snapshot ? (
-            <div className="panel">Connecting to Python simulation engine...</div>
-          ) : (
-            <>
-              <div style={{ display: page === "overview" ? "block" : "none" }}>
-                <OverviewPage
-                  snapshot={snapshot}
-                  onNavigate={setPage}
-                  onStartSimulation={handleStartFromOverview}
-                />
-              </div>
-              <div style={{ display: page === "live" ? "block" : "none" }}>
-                <LiveTwinPage
-                  snapshot={snapshot}
-                  onControl={handleControl}
-                  onIntervene={handleIntervene}
-                />
-              </div>
-              {page === "scenarios" && (
-                <ScenariosControlsPage
-                  scenarios={scenarios}
-                  config={snapshot.config}
-                  onApplyAndLaunch={handleApplyAndLaunch}
-                />
-              )}
-              {page === "results" && (
-                <ResultsComparisonPage
-                  snapshot={snapshot}
-                  comparison={comparison}
-                  onRunCompare={handleRunCompare}
-                />
-              )}
-            </>
-          )}
-        </main>
-      </div>
 
-      {/* Secondary Settings, Specs & Glossary Drawer */}
+            {stage === "results" && (
+              <ResultsComparisonPage
+                snapshot={snapshot}
+                comparison={comparison}
+                onRunCompare={handleRunCompare}
+                onSaveRun={handleSaveRun}
+              />
+            )}
+          </>
+        )}
+      </main>
+
+      {/* Saved Runs Persistent History Drawer */}
+      {runsOpen && (
+        <div className="drawer-backdrop" onClick={() => setRunsOpen(false)}>
+          <div className="drawer-panel" onClick={(e) => e.stopPropagation()}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 14 }}>
+              <div style={{ fontWeight: 700, fontSize: 16 }}>Saved Simulation Runs (Persistent)</div>
+              <button className="btn" onClick={() => setRunsOpen(false)}><X size={14} /> Close</button>
+            </div>
+            {savedRuns.length === 0 ? (
+              <div className="panel-elevated" style={{ fontSize: 13, color: "var(--text-secondary)" }}>
+                No saved runs yet. Complete a simulation and click <b>Save Run</b> in <b>3. Review Results</b>.
+              </div>
+            ) : (
+              <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+                {savedRuns.map((r) => (
+                  <div key={r.run_id} className="panel-elevated" style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                      <div style={{ fontWeight: 700, fontSize: 13.5, display: "flex", alignItems: "center", gap: 6 }}>
+                        <CheckCircle2 size={14} color="#36C98F" /> {r.name}
+                      </div>
+                      <button className="btn btn-danger" style={{ height: 28, padding: "0 8px" }} onClick={() => handleDeleteRun(r.run_id)}>
+                        <Trash2 size={13} />
+                      </button>
+                    </div>
+                    <div style={{ fontSize: 12, color: "var(--text-secondary)" }}>
+                      Scenario: <b>{r.scenario_name}</b> · Controller: <b>{r.controller_mode}</b> · {r.config.duration_hours}h ({r.config.dt_minutes}m)
+                    </div>
+                    <div className="mono" style={{ fontSize: 12, display: "flex", gap: 14, flexWrap: "wrap" }}>
+                      <span>Cost: <b>{r.metrics.total_operating_cost_bdt.toLocaleString(undefined, { maximumFractionDigits: 0 })} BDT</b></span>
+                      <span>Gen: <b>{r.metrics.generated_electricity_kwh.toFixed(0)} kWh</b></span>
+                      <span>Unserved: <b style={{ color: r.metrics.unserved_electricity_kwh > 0 ? "var(--critical)" : "var(--gas)" }}>{r.metrics.unserved_electricity_kwh.toFixed(1)} kWh</b></span>
+                      <span>CO₂: <b>{r.metrics.total_co2_kg.toFixed(0)} kg</b></span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Secondary Specs, Technical Settings & Glossary Drawer */}
       {settingsOpen && snapshot && (
         <div className="drawer-backdrop" onClick={() => setSettingsOpen(false)}>
           <div className="drawer-panel" onClick={(e) => e.stopPropagation()}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 14 }}>
               <div style={{ fontWeight: 700, fontSize: 16 }}>System Specs, Settings & Glossary</div>
-              <button className="btn" onClick={() => setSettingsOpen(false)}>
-                <X size={14} /> Close
-              </button>
+              <button className="btn" onClick={() => setSettingsOpen(false)}><X size={14} /> Close</button>
             </div>
-            <ConfigPage
-              config={snapshot.config}
-              specs={snapshot.specs}
-              onApplyConfig={handleConfigure}
-            />
+            <ConfigPage config={snapshot.config} specs={snapshot.specs} onApplyConfig={handleConfigure} />
           </div>
         </div>
       )}

@@ -7,7 +7,19 @@ import json
 
 from starlette.requests import Request
 
-from src.api.server import compare, configure, control, export_csv, get_scenarios, get_state, health, intervene
+from src.api.server import (
+    compare,
+    configure,
+    control,
+    delete_saved_run,
+    export_csv,
+    get_scenarios,
+    get_state,
+    health,
+    intervene,
+    list_saved_runs,
+    save_run,
+)
 
 
 def _make_request(payload: dict) -> Request:
@@ -63,3 +75,22 @@ def test_api_configure_step_intervene_and_compare() -> None:
     csv_res = asyncio.run(export_csv(_make_request({})))
     assert csv_res.status_code == 200
     assert "demand_kw" in csv_res.body.decode("utf-8")
+
+
+def test_api_saved_runs_persistence() -> None:
+    asyncio.run(configure(_make_request({"scenario_name": "normal", "duration_hours": 4, "dt_minutes": 60})))
+    asyncio.run(control(_make_request({"action": "run_all"})))
+
+    save_res = asyncio.run(save_run(_make_request({"name": "Test Persistence Run"})))
+    assert save_res.status_code == 201
+    run_id = json.loads(save_res.body)["run"]["run_id"]
+
+    list_res = asyncio.run(list_saved_runs(_make_request({})))
+    assert list_res.status_code == 200
+    ids = [r["run_id"] for r in json.loads(list_res.body)["runs"]]
+    assert run_id in ids
+
+    # Clean up test run file
+    del_req = Request({"type": "http", "method": "DELETE", "path": f"/api/runs/{run_id}", "path_params": {"run_id": run_id}, "headers": []})
+    del_res = asyncio.run(delete_saved_run(del_req))
+    assert del_res.status_code == 200
